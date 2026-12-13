@@ -2335,12 +2335,8 @@
               并发 <strong class="tabular">3 路</strong>
             </span>
             <span class="metric-sep"></span>
-            <span class="metric-item">
-              Token 消耗 <strong class="mono" id="totalTokens">42.8k</strong>
-            </span>
-            <span class="metric-sep"></span>
-            <span class="metric-item">
-              预估成本 <strong class="mono" id="totalCost">$0.31</strong>
+            <span class="metric-item" title="已发起的模型调用次数 / 本次委派预计的调用次数">
+              模型调用 <strong class="mono" id="callsUsed">3</strong> / 预计 <strong class="mono" id="callsPlanned">6</strong> 次
             </span>
           </div>
         </div>
@@ -2354,21 +2350,11 @@
             <span id="elapsedTimer">02:34</span>
           </div>
 
-          <button class="icon-btn" id="playPauseBtn" onclick="togglePlayPause()" title="暂停 / 继续编排运行" aria-label="暂停或继续">
-            <svg id="playPauseIcon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-              <rect x="6" y="4" width="4" height="16" rx="1"/>
-              <rect x="14" y="4" width="4" height="16" rx="1"/>
-            </svg>
+          <button class="icon-btn" id="resumeBtn" onclick="resumeRun()" title="断点续跑：跳过已完成的任务，从中断处继续" aria-label="断点续跑" hidden>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
           </button>
 
-          <button class="icon-btn" onclick="resetDemo()" title="重播演示进度" aria-label="重播">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
-              <path d="M3 3v5h5"/>
-            </svg>
-          </button>
-
-          <button class="icon-btn" onclick="stopRun()" title="中止当前任务" aria-label="停止">
+          <button class="icon-btn" id="stopBtn" onclick="stopRun()" title="中止当前委派" aria-label="中止">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
               <rect x="5" y="5" width="14" height="14" rx="2.5"/>
             </svg>
@@ -2464,7 +2450,7 @@
               <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                 <circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>
               </svg>
-              <input class="search-input" id="searchInput" type="text" placeholder="搜索任务或执行者..." oninput="renderBottomPanel()" />
+              <input class="search-input" id="searchInput" type="text" placeholder="搜索任务或角色..." oninput="renderBottomPanel()" />
             </div>
 
             <div class="custom-dropdown" id="statusDropdown">
@@ -2503,7 +2489,7 @@
             <thead>
               <tr>
                 <th>任务名称</th>
-                <th>执行者</th>
+                <th>角色</th>
                 <th>状态</th>
                 <th>耗时</th>
                 <th>最新动态</th>
@@ -2536,7 +2522,7 @@
           <div class="inspector-agent-head">
             <div class="agent-emblem emblem-codex" id="inspEmblem"></div>
             <div>
-              <div class="inspector-title" id="inspName">执行者 02</div>
+              <div class="inspector-title" id="inspName">Subagent 02</div>
               <div class="inspector-sub" id="inspSub">GPT-6.3 Astra · T03 分析数据库依赖</div>
             </div>
           </div>
@@ -2727,7 +2713,7 @@
         elapsedSec: 154, // 02:34
         isPlaying: true,
         isStopped: false,
-        selectedId: 'exec-02',
+        selectedId: 'subagent-02',
         hoveredId: null,
         activeBottomTab: 'tasks',
         statusFilter: 'all',
@@ -2735,9 +2721,9 @@
         zoom: 1,
         nodes: [
           {
-            id: 'planner',
+            id: 'orchestrator',
             taskId: 'T01',
-            name: '任务规划',
+            name: 'Orchestrator',
             model: 'Claude Opus',
             taskTitle: '拆解重构范围与依赖边界',
             status: 'done',
@@ -2755,13 +2741,13 @@
             stream: [
               { prefix: '00:04', tag: 'scan', text: '索引 billing/* 共 48 个核心源码文件' },
               { prefix: '00:15', tag: 'plan', text: '拆分 T02(接口)、T03(数据库)、T04(兼容性) 并行下发' },
-              { prefix: '00:24', ok: true, text: '规划阶段已通过，触发 3 路执行者并发启动' }
+              { prefix: '00:24', ok: true, text: '规划阶段已通过，触发 3 路 Subagent 并发启动' }
             ]
           },
           {
-            id: 'exec-01',
+            id: 'subagent-01',
             taskId: 'T02',
-            name: '执行者 01',
+            name: 'Subagent 01',
             model: 'GPT-6.3 Astra',
             taskTitle: '梳理现有计费接口',
             status: 'done',
@@ -2783,9 +2769,9 @@
             ]
           },
           {
-            id: 'exec-02',
+            id: 'subagent-02',
             taskId: 'T03',
-            name: '执行者 02',
+            name: 'Subagent 02',
             model: 'GPT-6.3 Astra',
             taskTitle: '分析数据库依赖',
             status: 'running',
@@ -2808,9 +2794,9 @@
             ]
           },
           {
-            id: 'exec-03',
+            id: 'subagent-03',
             taskId: 'T04',
-            name: '执行者 03',
+            name: 'Subagent 03',
             model: 'Claude Sonnet',
             taskTitle: '评估接口兼容性',
             status: 'running',
@@ -2832,9 +2818,9 @@
             ]
           },
           {
-            id: 'reviewer',
+            id: 'coordinator',
             taskId: 'T05',
-            name: '结果验收',
+            name: 'Coordinator',
             model: 'Claude Opus',
             taskTitle: '交叉验收并设计迁移步骤',
             status: 'waiting',
@@ -2843,7 +2829,7 @@
             tokens: 0,
             rate: 0,
             x: 572, y: 140,
-            summary: '等待执行者 01 / 02 / 03 全部完成后自动启动交叉验收',
+            summary: '等待Subagent 01 / 02 / 03 全部完成后自动启动交叉验收',
             steps: [
               { text: '核验三路调研结论一致性与遗漏项', state: 'waiting' },
               { text: '编排零停机 5 步迁移与回滚方案', state: 'waiting' },
@@ -2856,7 +2842,7 @@
           {
             id: 'synthesizer',
             taskId: 'T06',
-            name: '最终汇总',
+            name: 'Synthesizer',
             model: 'GPT-6.2 Sol',
             taskTitle: '生成架构决策与评审报告',
             status: 'waiting',
@@ -2871,34 +2857,34 @@
               { text: '生成重构 RFC 与里程碑甘特排期', state: 'waiting' }
             ],
             stream: [
-              { prefix: '--:--', tag: 'queue', text: '等待 [结果验收] 输出验收通过信号...' }
+              { prefix: '--:--', tag: 'queue', text: '等待 [Coordinator] 输出验收通过信号...' }
             ]
           }
         ],
         edges: [
-          { from: 'planner',  to: 'exec-01' },
-          { from: 'planner',  to: 'exec-02' },
-          { from: 'planner',  to: 'exec-03' },
-          { from: 'exec-01',  to: 'reviewer' },
-          { from: 'exec-02',  to: 'reviewer' },
-          { from: 'exec-03',  to: 'reviewer' },
-          { from: 'reviewer', to: 'synthesizer' }
+          { from: 'orchestrator',  to: 'subagent-01' },
+          { from: 'orchestrator',  to: 'subagent-02' },
+          { from: 'orchestrator',  to: 'subagent-03' },
+          { from: 'subagent-01',  to: 'coordinator' },
+          { from: 'subagent-02',  to: 'coordinator' },
+          { from: 'subagent-03',  to: 'coordinator' },
+          { from: 'coordinator', to: 'synthesizer' }
         ],
         logs: [
-          { time: '02:34', agent: '执行者 02', tool: 'analyze_locks', type: 'running', text: '正在模拟月结峰值下的双写延迟与事务锁窗口（进度 68%）' },
-          { time: '02:29', agent: '执行者 03', tool: 'compat_diff', type: 'running', text: '完成 Webhook 签名与幂等性校验，建议保留双版本 Header 兼容（进度 52%）' },
-          { time: '02:11', agent: '执行者 02', tool: 'graph_deps', type: 'running', text: '检测到 orders.invoice_id 存在跨模块强事务引用，已标记为高优先级解耦项' },
-          { time: '01:55', agent: '执行者 03', tool: 'schema_diff', type: 'running', text: '发现 4 处破坏性字段变更，正在生成兼容 Adapter 方案' },
-          { time: '01:36', agent: '执行者 01', tool: 'export_doc', type: 'done', text: '已完成全部 12 个计费接口梳理并产出《计费接口清单.md》' },
-          { time: '00:25', agent: '编排引擎', tool: 'fan_out', type: 'done', text: '并行调度 3 路执行者（GPT-6.3 Astra × 2, Claude Sonnet × 1）' },
-          { time: '00:24', agent: '任务规划', tool: 'plan_dag', type: 'done', text: '任务拆解完成，定义 6 个阶段节点与自动交叉验收门禁' },
+          { time: '02:34', agent: 'Subagent 02', tool: 'analyze_locks', type: 'running', text: '正在模拟月结峰值下的双写延迟与事务锁窗口（进度 68%）' },
+          { time: '02:29', agent: 'Subagent 03', tool: 'compat_diff', type: 'running', text: '完成 Webhook 签名与幂等性校验，建议保留双版本 Header 兼容（进度 52%）' },
+          { time: '02:11', agent: 'Subagent 02', tool: 'graph_deps', type: 'running', text: '检测到 orders.invoice_id 存在跨模块强事务引用，已标记为高优先级解耦项' },
+          { time: '01:55', agent: 'Subagent 03', tool: 'schema_diff', type: 'running', text: '发现 4 处破坏性字段变更，正在生成兼容 Adapter 方案' },
+          { time: '01:36', agent: 'Subagent 01', tool: 'export_doc', type: 'done', text: '已完成全部 12 个计费接口梳理并产出《计费接口清单.md》' },
+          { time: '00:25', agent: '编排引擎', tool: 'fan_out', type: 'done', text: '并行调度 3 路 Subagent（GPT-6.3 Astra × 2, Claude Sonnet × 1）' },
+          { time: '00:24', agent: 'Orchestrator', tool: 'plan_dag', type: 'done', text: '任务拆解完成，定义 6 个阶段节点与自动交叉验收门禁' },
           { time: '00:00', agent: '编排引擎', tool: 'init_run', type: 'done', text: '启动委派任务《评估 Billing 模块重构方案》' }
         ],
         artifacts: [
-          { name: '计费接口清单.md', owner: '执行者 01 · GPT-6.3 Astra', size: '18.4 KB', status: '已生成', ready: true, desc: '涵盖 12 个 REST/gRPC 计费端点、调用方流量占比与废弃接口标记。' },
-          { name: 'DB依赖关系图谱.svg', owner: '执行者 02 · GPT-6.3 Astra', size: '生成中 (68%)', status: '实时更新', ready: false, desc: '14 张计费关联表的外键拓扑、锁热点与双写切流建议。' },
-          { name: '兼容性评估报告.md', owner: '执行者 03 · Claude Sonnet', size: '生成中 (52%)', status: '实时更新', ready: false, desc: 'v1/v2 字段变更映射矩阵、Webhook 容错策略与灰度开关设计。' },
-          { name: 'Billing重构RFC终稿.md', owner: '最终汇总 · GPT-6.2 Sol', size: '待生成', status: '队列中', ready: false, desc: '包含 5 步零停机迁移路线图、回滚预案与研发工期评估。' }
+          { name: '计费接口清单.md', owner: 'Subagent 01 · GPT-6.3 Astra', size: '18.4 KB', status: '已生成', ready: true, desc: '涵盖 12 个 REST/gRPC 计费端点、调用方流量占比与废弃接口标记。' },
+          { name: 'DB依赖关系图谱.svg', owner: 'Subagent 02 · GPT-6.3 Astra', size: '生成中 (68%)', status: '实时更新', ready: false, desc: '14 张计费关联表的外键拓扑、锁热点与双写切流建议。' },
+          { name: '兼容性评估报告.md', owner: 'Subagent 03 · Claude Sonnet', size: '生成中 (52%)', status: '实时更新', ready: false, desc: 'v1/v2 字段变更映射矩阵、Webhook 容错策略与灰度开关设计。' },
+          { name: 'Billing重构RFC终稿.md', owner: 'Synthesizer · GPT-6.2 Sol', size: '待生成', status: '队列中', ready: false, desc: '包含 5 步零停机迁移路线图、回滚预案与研发工期评估。' }
         ]
       };
     }
@@ -3183,9 +3169,9 @@
       document.getElementById('missionTitle').textContent = state.missionTitle;
       document.getElementById('elapsedTimer').textContent = formatTime(state.elapsedSec);
 
-      const totalTok = state.nodes.reduce((s, n) => s + n.tokens, 0);
-      tweenNum(document.getElementById('totalTokens'), totalTok, v => `${v.toFixed(1)}k`);
-      tweenNum(document.getElementById('totalCost'), totalTok, v => `$${(v * 0.0072).toFixed(2)}`);
+      // One model call per node that has started; planned calls = one per node.
+      document.getElementById('callsUsed').textContent = state.nodes.filter(n => n.status !== 'waiting').length;
+      document.getElementById('callsPlanned').textContent = total;
 
       document.getElementById('progressRatio').textContent = `${doneCount} / ${total}`;
       tweenNum(document.getElementById('progressPct'), avgPct, v => `(${Math.round(v)}%)`);
@@ -3204,9 +3190,6 @@
       } else if (state.isStopped) {
         badge.classList.add('waiting');
         badgeText.textContent = '已中止';
-      } else if (!state.isPlaying) {
-        badge.classList.add('paused');
-        badgeText.textContent = '已暂停';
       } else {
         badge.classList.add('running');
         badgeText.textContent = '运行中';
@@ -3225,13 +3208,9 @@
         pill.classList.toggle('active-filter', state.statusFilter === pill.dataset.filter);
       });
 
-      // Play/pause button icon
-      const ppIcon = document.getElementById('playPauseIcon');
-      if (state.isPlaying && !state.isStopped && doneCount < total) {
-        ppIcon.innerHTML = `<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>`;
-      } else {
-        ppIcon.innerHTML = `<polygon points="6 4 20 12 6 20 6 4"/>`;
-      }
+      // Resume shows only after an abort; abort hides once the run is aborted or finished.
+      document.getElementById('resumeBtn').hidden = !(state.isStopped && doneCount < total);
+      document.getElementById('stopBtn').hidden = state.isStopped || doneCount === total;
     }
 
     /* ========================================================================
@@ -3505,22 +3484,19 @@
       renderBottomPanel();
     }
 
-    function togglePlayPause() {
-      const allDone = state.nodes.every(n => n.status === 'done');
-      if (allDone || state.isStopped) {
-        resetDemo();
-        return;
-      }
-      state.isPlaying = !state.isPlaying;
+    function resumeRun() {
+      if (!state.isStopped) return;
+      state.isStopped = false;
+      state.isPlaying = true;
       renderAll();
-      showToast(state.isPlaying ? '编排已恢复运行' : '编排已暂停');
+      showToast('已从中断处续跑，已完成的任务不会重跑');
     }
 
     function stopRun() {
       state.isPlaying = false;
       state.isStopped = true;
       renderAll();
-      showToast('已中止当前编排任务，点击播放或重播可重新运行');
+      showToast('已中止当前委派，可点击「断点续跑」继续');
     }
 
     function resetDemo() {
@@ -3758,7 +3734,7 @@
         agent: '编排引擎',
         tool: 'launch',
         type: 'running',
-        text: `已启动新委派任务《${title}》，3 路执行者开始并行分析`
+        text: `已启动新委派任务《${title}》，3 路 Subagent 开始并行分析`
       });
       closeModals();
       renderAll();
@@ -3786,20 +3762,20 @@
           n.durationSec += 1;
           // Advance progress every 3 seconds for calm readability
           if (state.elapsedSec % 3 === 0) {
-            const step = n.id === 'exec-02' ? 2 : n.id === 'exec-03' ? 3 : 6;
+            const step = n.id === 'subagent-02' ? 2 : n.id === 'subagent-03' ? 3 : 6;
             n.progress = Math.min(100, n.progress + step);
             n.tokens = +(n.tokens + 0.3).toFixed(1);
             n.rate = 52 + Math.floor(Math.random() * 22);
 
             // Sync artifact copy
-            if (n.id === 'exec-02') {
+            if (n.id === 'subagent-02') {
               n.summary = n.progress < 100
                 ? `正在分析计费表的跨库外键与事务锁依赖，已完成 ${n.progress}%`
                 : '已完成 14 张计费关联表依赖分析与双写解耦方案';
               state.artifacts[1].size = n.progress < 100 ? `生成中 (${n.progress}%)` : '42.6 KB';
               if (n.progress === 100) { state.artifacts[1].status = '已生成'; state.artifacts[1].ready = true; }
             }
-            if (n.id === 'exec-03') {
+            if (n.id === 'subagent-03') {
               n.summary = n.progress < 100
                 ? `正在进行下游 SDK 与 Webhook 协议兼容性评估，已完成 ${n.progress}%`
                 : '已完成接口兼容性评估，输出 Adapter 兼容层与灰度切换清单';
@@ -3826,22 +3802,22 @@
       });
 
       // Trigger downstream nodes when all upstream dependencies are done
-      const execsDone = ['exec-01', 'exec-02', 'exec-03'].every(id => getNode(id).status === 'done');
-      const reviewer = getNode('reviewer');
-      if (execsDone && reviewer.status === 'waiting') {
-        reviewer.status = 'running';
-        reviewer.progress = 14;
-        reviewer.rate = 68;
-        reviewer.steps[0].state = 'active';
-        reviewer.summary = '正在交叉核验 3 路执行结果并编排 5 步零停机迁移方案...';
+      const execsDone = ['subagent-01', 'subagent-02', 'subagent-03'].every(id => getNode(id).status === 'done');
+      const coordinator = getNode('coordinator');
+      if (execsDone && coordinator.status === 'waiting') {
+        coordinator.status = 'running';
+        coordinator.progress = 14;
+        coordinator.rate = 68;
+        coordinator.steps[0].state = 'active';
+        coordinator.summary = '正在交叉核验 3 路执行结果并编排 5 步零停机迁移方案...';
         const t = formatTime(state.elapsedSec);
-        reviewer.stream.push({ prefix: t, tag: 'verify', text: '3 路执行产物已齐备，开始交叉一致性校验...' });
-        state.logs.unshift({ time: t, agent: '结果验收', tool: 'cross_check', type: 'running', text: '全部并行执行者已通过，自动启动结果验收与迁移步骤设计' });
+        coordinator.stream.push({ prefix: t, tag: 'verify', text: '3 路执行产物已齐备，开始交叉一致性校验...' });
+        state.logs.unshift({ time: t, agent: 'Coordinator', tool: 'cross_check', type: 'running', text: '全部并行 Subagent 已通过，自动启动结果验收与迁移步骤设计' });
         changed = true;
       }
 
       const synth = getNode('synthesizer');
-      if (reviewer.status === 'done' && synth.status === 'waiting') {
+      if (coordinator.status === 'done' && synth.status === 'waiting') {
         synth.status = 'running';
         synth.progress = 18;
         synth.rate = 76;
@@ -3849,7 +3825,7 @@
         synth.summary = '正在汇总最终架构决策报告与里程碑排期...';
         const t = formatTime(state.elapsedSec);
         synth.stream.push({ prefix: t, tag: 'synth', text: '正在生成《Billing 重构 RFC 终稿》与风险缓释矩阵...' });
-        state.logs.unshift({ time: t, agent: '最终汇总', tool: 'build_rfc', type: 'running', text: '验收已通过，开始汇总最终架构评审报告' });
+        state.logs.unshift({ time: t, agent: 'Synthesizer', tool: 'build_rfc', type: 'running', text: '验收已通过，开始汇总最终架构评审报告' });
         changed = true;
       }
 
