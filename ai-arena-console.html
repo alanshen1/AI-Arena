@@ -1,0 +1,3917 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Arena — 智能体控制台</title>
+  <style>
+    /* ==========================================================================
+       AI ARENA — DESIGN TOKENS (Porcelain Light / Obsidian Dark)
+       ========================================================================== */
+    :root {
+      --font-sans: 'SF Pro Display', 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+      --font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      /* Light Theme — Porcelain Studio */
+      --bg-app: #F5F6FA;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F8F9FC;
+      --bg-hover: #F1F3F9;
+      --bg-canvas: #FAFBFD;
+      --bg-elevated: rgba(255, 255, 255, 0.88);
+      --bg-glass: rgba(255, 255, 255, 0.78);
+
+      --border-hairline: rgba(15, 23, 42, 0.08);
+      --border-subtle: rgba(15, 23, 42, 0.11);
+      --border-strong: rgba(15, 23, 42, 0.18);
+
+      --text-primary: #0F172A;
+      --text-secondary: #475569;
+      --text-tertiary: #8895A7;
+      --text-inverse: #FFFFFF;
+
+      --accent: #4F46E5;
+      --accent-hover: #4338CA;
+      --accent-soft: rgba(79, 70, 229, 0.08);
+      --accent-soft-strong: rgba(79, 70, 229, 0.14);
+      --accent-border: rgba(79, 70, 229, 0.34);
+      --accent-glow: rgba(79, 70, 229, 0.18);
+
+      --success: #059669;
+      --success-dot: #10B981;
+      --success-soft: #ECFDF5;
+      --success-border: rgba(16, 185, 129, 0.28);
+
+      --running: #4F46E5;
+      --running-dot: #6366F1;
+      --running-soft: #EEF2FF;
+      --running-border: rgba(99, 102, 241, 0.32);
+
+      --waiting: #64748B;
+      --waiting-dot: #94A3B8;
+      --waiting-soft: #F1F5F9;
+      --waiting-border: rgba(148, 163, 184, 0.28);
+
+      --warn: #D97706;
+      --warn-soft: #FFFBEB;
+
+      --dot-grid: rgba(15, 23, 42, 0.068);
+      --edge-done: rgba(16, 185, 129, 0.52);
+      --edge-active: #6366F1;
+      --edge-pending: rgba(148, 163, 184, 0.42);
+
+      --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.045), 0 1px 2px rgba(15, 23, 42, 0.03);
+      --shadow-md: 0 8px 24px -6px rgba(15, 23, 42, 0.08), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+      --shadow-lg: 0 20px 44px -12px rgba(15, 23, 42, 0.14), 0 4px 12px -4px rgba(15, 23, 42, 0.06);
+      --shadow-selected: 0 0 0 1.5px var(--accent), 0 10px 26px -8px rgba(79, 70, 229, 0.26);
+
+      --radius-xs: 6px;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --radius-xl: 20px;
+      --radius-pill: 9999px;
+
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    [data-theme="dark"] {
+      --bg-app: #090B10;
+      --bg-surface: #11141E;
+      --bg-subtle: #161A26;
+      --bg-hover: #1C2131;
+      --bg-canvas: #0C0F17;
+      --bg-elevated: rgba(17, 20, 30, 0.9);
+      --bg-glass: rgba(17, 20, 30, 0.78);
+
+      --border-hairline: rgba(255, 255, 255, 0.075);
+      --border-subtle: rgba(255, 255, 255, 0.11);
+      --border-strong: rgba(255, 255, 255, 0.18);
+
+      --text-primary: #F1F5F9;
+      --text-secondary: #94A3B8;
+      --text-tertiary: #64748B;
+      --text-inverse: #FFFFFF;
+
+      --accent: #6366F1;
+      --accent-hover: #818CF8;
+      --accent-soft: rgba(99, 102, 241, 0.14);
+      --accent-soft-strong: rgba(99, 102, 241, 0.22);
+      --accent-border: rgba(129, 140, 248, 0.45);
+      --accent-glow: rgba(99, 102, 241, 0.28);
+
+      --success: #34D399;
+      --success-dot: #10B981;
+      --success-soft: rgba(16, 185, 129, 0.12);
+      --success-border: rgba(52, 211, 153, 0.28);
+
+      --running: #818CF8;
+      --running-dot: #6366F1;
+      --running-soft: rgba(99, 102, 241, 0.15);
+      --running-border: rgba(129, 140, 248, 0.35);
+
+      --waiting: #94A3B8;
+      --waiting-dot: #64748B;
+      --waiting-soft: rgba(148, 163, 184, 0.1);
+      --waiting-border: rgba(148, 163, 184, 0.2);
+
+      --warn: #FBBF24;
+      --warn-soft: rgba(245, 158, 11, 0.12);
+
+      --dot-grid: rgba(255, 255, 255, 0.055);
+      --edge-done: rgba(52, 211, 153, 0.5);
+      --edge-active: #818CF8;
+      --edge-pending: rgba(148, 163, 184, 0.24);
+
+      --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+      --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      --shadow-md: 0 12px 28px -6px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      --shadow-lg: 0 24px 52px -12px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      --shadow-selected: 0 0 0 1.5px #818CF8, 0 12px 30px -8px rgba(99, 102, 241, 0.42);
+    }
+
+    /* ==========================================================================
+       RESET & BASE
+       ========================================================================== */
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--text-primary);
+      background: var(--bg-app);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      transition: background-color 0.28s var(--ease-out), color 0.28s var(--ease-out);
+    }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      font-size: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      background: none;
+      padding: 0;
+    }
+
+    button:focus:not(:focus-visible),
+    input:focus:not(:focus-visible),
+    select:focus:not(:focus-visible) {
+      outline: none;
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.32);
+      border-radius: 99px;
+    }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.52); }
+
+    /* ==========================================================================
+       TOP NAVIGATION BAR (56px Glassmorphic Sticky Header)
+       ========================================================================== */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: 56px;
+      background: var(--bg-glass);
+      backdrop-filter: blur(16px) saturate(160%);
+      -webkit-backdrop-filter: blur(16px) saturate(160%);
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .topbar-inner {
+      max-width: 1440px;
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      min-width: 0;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text-primary);
+      font-weight: 650;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+      flex-shrink: 0;
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #4F46E5 0%, #7C3AED 100%);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 3px 10px -2px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+
+    .nav-divider {
+      width: 1px;
+      height: 18px;
+      background: var(--border-subtle);
+      flex-shrink: 0;
+    }
+
+    .nav-pills {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      overflow-x: auto;
+      scrollbar-width: none;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .nav-pills::-webkit-scrollbar { display: none; }
+
+    .nav-pill {
+      position: relative;
+      padding: 5px 12px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      transition: color 0.2s var(--ease-out), background 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out);
+      white-space: nowrap;
+    }
+
+    .nav-pill:hover {
+      color: var(--text-primary);
+    }
+
+    .nav-pill.active {
+      color: var(--text-primary);
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-xs);
+      font-weight: 600;
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .mode-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: var(--radius-pill);
+      background: var(--success-soft);
+      border: 1px solid var(--success-border);
+      color: var(--success);
+      font-size: 12px;
+      font-weight: 550;
+      transition: transform 0.18s var(--ease-out), filter 0.18s ease;
+    }
+    .mode-pill:hover { filter: brightness(0.97); }
+    .mode-pill .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--success-dot);
+      position: relative;
+    }
+    .mode-pill .pulse-dot::after {
+      content: '';
+      position: absolute;
+      inset: -3px;
+      border-radius: 50%;
+      background: var(--success-dot);
+      opacity: 0.35;
+      animation: pulseRing 2.2s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+    }
+
+    .icon-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.18s var(--ease-out);
+      box-shadow: var(--shadow-xs);
+    }
+    .icon-btn:hover {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+      background: var(--bg-hover);
+      transform: translateY(-0.5px);
+    }
+    .icon-btn:active { transform: translateY(0); }
+    .icon-btn.active {
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+
+    .avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #6366F1 0%, #8B5CF6 100%);
+      color: #FFFFFF;
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: 0.02em;
+      display: grid;
+      place-items: center;
+      box-shadow: 0 2px 6px rgba(99, 102, 241, 0.3);
+      user-select: none;
+    }
+
+    /* ==========================================================================
+       MAIN CONTAINER & INTEGRATED MISSION HEADER
+       ========================================================================== */
+    .main {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 20px 24px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .mission-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .mission-title-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .mission-eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-tertiary);
+      font-weight: 500;
+    }
+
+    .mission-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .mission-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 680;
+      letter-spacing: -0.025em;
+      color: var(--text-primary);
+      line-height: 1.25;
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 24px;
+      padding: 0 10px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      font-weight: 550;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .status-chip.running {
+      background: var(--running-soft);
+      color: var(--running);
+      border-color: var(--running-border);
+    }
+    .status-chip.done {
+      background: var(--success-soft);
+      color: var(--success);
+      border-color: var(--success-border);
+    }
+    .status-chip.paused {
+      background: var(--warn-soft);
+      color: var(--warn);
+      border-color: rgba(217, 119, 6, 0.25);
+    }
+    .status-chip.waiting {
+      background: var(--waiting-soft);
+      color: var(--waiting);
+      border-color: var(--waiting-border);
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+    .status-chip.running .status-dot {
+      animation: softBlink 1.5s ease-in-out infinite;
+    }
+
+    .mission-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      height: 34px;
+      padding: 0 13px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 550;
+      transition: all 0.18s var(--ease-out);
+      white-space: nowrap;
+    }
+
+    .btn-secondary {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-xs);
+    }
+    .btn-secondary:hover {
+      background: var(--bg-hover);
+      border-color: var(--border-strong);
+      transform: translateY(-0.5px);
+    }
+
+    .btn-primary {
+      background: linear-gradient(180deg, #564EEB 0%, #463ED6 100%);
+      color: #FFFFFF;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 2px 8px rgba(79, 70, 229, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    }
+    .btn-primary:hover {
+      filter: brightness(1.06);
+      transform: translateY(-1px);
+      box-shadow: 0 6px 16px -2px rgba(79, 70, 229, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+    .btn-primary:active { transform: translateY(0); }
+
+    /* ==========================================================================
+       ORCHESTRATION CANVAS CARD (Hero Topology Visualizer)
+       ========================================================================== */
+    .surface-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+      transition: background-color 0.28s var(--ease-out), border-color 0.28s var(--ease-out);
+    }
+
+    .canvas-header {
+      padding: 12px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      flex-wrap: wrap;
+    }
+
+    .canvas-header-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .metric-pill-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .metric-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .metric-item strong {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .metric-sep {
+      width: 1px;
+      height: 12px;
+      background: var(--border-subtle);
+    }
+
+    .playback-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .timer-readout {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      font-size: 12.5px;
+      font-weight: 550;
+      color: var(--text-primary);
+      margin-right: 4px;
+    }
+
+    .timer-readout svg { color: var(--text-tertiary); }
+
+    /* Interactive DAG Viewport */
+    .dag-viewport {
+      position: relative;
+      background-color: var(--bg-canvas);
+      background-image:
+        radial-gradient(circle at 48% 50%, var(--accent-soft) 0%, transparent 58%),
+        radial-gradient(var(--dot-grid) 1.15px, transparent 1.15px);
+      background-size: 100% 100%, 22px 22px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      min-height: 392px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px 20px 18px;
+      transition: min-height 0.3s var(--ease-out);
+    }
+
+    .dag-viewport.fullscreen {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      min-height: 100vh;
+      border-radius: 0;
+      padding: 40px;
+    }
+
+    .dag-stage-wrapper {
+      transform-origin: center center;
+      transition: transform 0.25s var(--ease-out);
+    }
+
+    .dag-stage {
+      position: relative;
+      width: 1080px;
+      height: 360px;
+      flex-shrink: 0;
+    }
+
+    /* Subtle Stage Column Headers */
+    .stage-columns {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+
+    .stage-col-label {
+      position: absolute;
+      top: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-tertiary);
+    }
+
+    .stage-col-label .stage-num {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-secondary);
+    }
+
+    /* SVG Edges Layer */
+    .dag-edges {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      overflow: visible;
+    }
+
+    .edge-path-base {
+      fill: none;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      transition: stroke 0.35s var(--ease-out), opacity 0.25s ease, stroke-width 0.25s ease;
+    }
+    .edge-path-base.done { stroke: var(--edge-done); }
+    .edge-path-base.active { stroke: var(--edge-active); stroke-width: 2; opacity: 0.42; }
+    .edge-path-base.pending { stroke: var(--edge-pending); stroke-dasharray: 4 5; }
+    .edge-path-base.dimmed { opacity: 0.14 !important; }
+    .edge-path-base.highlighted { stroke-width: 2.4; opacity: 1 !important; }
+
+    .edge-flow-overlay {
+      fill: none;
+      stroke: var(--edge-active);
+      stroke-width: 2.2;
+      stroke-linecap: round;
+      stroke-dasharray: 10 18;
+      animation: flowDash 1.35s linear infinite;
+      filter: drop-shadow(0 0 4px var(--accent-glow));
+    }
+    .edge-flow-overlay.paused { animation-play-state: paused; }
+    .edge-flow-overlay.dimmed { opacity: 0.12; }
+
+    .edge-port {
+      transition: fill 0.25s ease, r 0.2s ease;
+    }
+
+    /* Modern Agent Node Cards */
+    .agent-node {
+      position: absolute;
+      width: 216px;
+      padding: 10px 13px;
+      border-radius: 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-sm);
+      cursor: pointer;
+      user-select: none;
+      transition:
+        transform 0.22s var(--ease-spring),
+        box-shadow 0.22s var(--ease-out),
+        border-color 0.22s var(--ease-out),
+        opacity 0.22s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      text-align: left;
+    }
+
+    .agent-node:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-md);
+      z-index: 5;
+    }
+
+    .agent-node.selected {
+      border-color: var(--accent);
+      box-shadow: var(--shadow-selected);
+      z-index: 6;
+    }
+
+    .agent-node.status-running {
+      border-color: var(--running-border);
+    }
+
+    .agent-node.status-waiting {
+      opacity: 0.84;
+    }
+    .agent-node.status-waiting:hover,
+    .agent-node.status-waiting.selected {
+      opacity: 1;
+    }
+
+    .agent-node.dimmed {
+      opacity: 0.36;
+    }
+
+    .node-top {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .agent-emblem {
+      position: relative;
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      border: 1px solid transparent;
+    }
+
+    /* Model-family color themes (tasteful & modern) */
+    .emblem-opus {
+      background: rgba(124, 58, 237, 0.1);
+      border-color: rgba(124, 58, 237, 0.18);
+      color: #7C3AED;
+    }
+    [data-theme="dark"] .emblem-opus { color: #A78BFA; background: rgba(139, 92, 246, 0.16); border-color: rgba(167, 139, 250, 0.24); }
+
+    .emblem-codex {
+      background: rgba(13, 148, 136, 0.1);
+      border-color: rgba(13, 148, 136, 0.18);
+      color: #0D9488;
+    }
+    [data-theme="dark"] .emblem-codex { color: #2DD4BF; background: rgba(20, 184, 166, 0.15); border-color: rgba(45, 212, 191, 0.22); }
+
+    .emblem-sonnet {
+      background: rgba(217, 119, 6, 0.1);
+      border-color: rgba(217, 119, 6, 0.18);
+      color: #D97706;
+    }
+    [data-theme="dark"] .emblem-sonnet { color: #FBBF24; background: rgba(245, 158, 11, 0.15); border-color: rgba(251, 191, 36, 0.22); }
+
+    .emblem-gpt {
+      background: rgba(37, 99, 235, 0.1);
+      border-color: rgba(37, 99, 235, 0.18);
+      color: #2563EB;
+    }
+    [data-theme="dark"] .emblem-gpt { color: #60A5FA; background: rgba(59, 130, 246, 0.16); border-color: rgba(96, 165, 250, 0.24); }
+
+    .agent-node.status-running .agent-emblem::after {
+      content: '';
+      position: absolute;
+      inset: -3px;
+      border-radius: 12px;
+      border: 1.5px solid var(--accent);
+      opacity: 0.45;
+      animation: nodePulse 2s var(--ease-out) infinite;
+    }
+    .agent-node.paused-anim .agent-emblem::after { animation-play-state: paused; }
+
+    .node-identity {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .node-name-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .node-name {
+      font-size: 13.5px;
+      font-weight: 630;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .node-model {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      font-weight: 500;
+      margin-top: 1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .node-status-icon {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .node-status-icon.done {
+      background: var(--success-soft);
+      color: var(--success);
+    }
+    .node-status-icon.running {
+      background: var(--running-soft);
+      color: var(--running);
+    }
+    .node-status-icon.waiting {
+      background: var(--waiting-soft);
+      color: var(--waiting);
+    }
+
+    .spinner-svg {
+      animation: spin 1.1s linear infinite;
+    }
+    .paused-anim .spinner-svg { animation-play-state: paused; }
+
+    .node-footer {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-hairline);
+    }
+
+    .node-task-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+    }
+
+    .node-task-caption {
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .node-task-stat {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-tertiary);
+      flex-shrink: 0;
+    }
+    .agent-node.status-running .node-task-stat { color: var(--running); }
+    .agent-node.status-done .node-task-stat { color: var(--success); }
+
+    .mini-track {
+      height: 3.5px;
+      width: 100%;
+      border-radius: 99px;
+      background: var(--bg-hover);
+      overflow: hidden;
+    }
+    .mini-fill {
+      height: 100%;
+      border-radius: 99px;
+      transition: width 0.55s var(--ease-out), background-color 0.3s ease;
+    }
+    .mini-fill.done { background: var(--success-dot); }
+    .mini-fill.running {
+      background: linear-gradient(90deg, #4F46E5, #818CF8);
+    }
+    .mini-fill.waiting { background: transparent; }
+
+    /* Floating Canvas Controls */
+    .canvas-float-controls {
+      position: absolute;
+      right: 16px;
+      bottom: 14px;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 4px;
+      border-radius: 10px;
+      background: var(--bg-elevated);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border-hairline);
+      box-shadow: var(--shadow-sm);
+      z-index: 10;
+    }
+
+    .canvas-float-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      display: grid;
+      place-items: center;
+      color: var(--text-secondary);
+      font-size: 12px;
+      transition: all 0.15s ease;
+    }
+    .canvas-float-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .zoom-readout {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-tertiary);
+      padding: 0 5px;
+      min-width: 38px;
+      text-align: center;
+      user-select: none;
+    }
+
+    /* Unified Progress Bar Footer */
+    .canvas-footer {
+      padding: 13px 18px;
+      border-top: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+
+    .progress-cluster {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex: 1;
+      min-width: 260px;
+    }
+
+    .progress-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .progress-label span {
+      color: var(--text-tertiary);
+      font-weight: 500;
+    }
+
+    .segmented-progress {
+      flex: 1;
+      max-width: 440px;
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 5px;
+      height: 7px;
+    }
+
+    .seg-slot {
+      border-radius: 99px;
+      background: var(--bg-hover);
+      overflow: hidden;
+      position: relative;
+      cursor: pointer;
+    }
+
+    .seg-bar {
+      height: 100%;
+      border-radius: 99px;
+      transition: width 0.55s var(--ease-out), background 0.3s ease;
+    }
+    .seg-bar.done { background: var(--success-dot); width: 100%; }
+    .seg-bar.running {
+      background: linear-gradient(90deg, #4F46E5, #7C3AED);
+      position: relative;
+    }
+    .seg-bar.waiting { width: 0%; }
+
+    .summary-pills {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .summary-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      font-weight: 550;
+      color: var(--text-secondary);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      transition: all 0.16s ease;
+    }
+    .summary-pill:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+    .summary-pill.active-filter {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+    .summary-pill .dot {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+    }
+    .dot-done { background: var(--success-dot); }
+    .dot-running { background: var(--running-dot); }
+    .dot-waiting { background: var(--waiting-dot); }
+
+    /* ==========================================================================
+       BOTTOM MASTER-DETAIL WORKSPACE (Task Table + Live Agent Inspector)
+       ========================================================================== */
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 404px;
+      gap: 18px;
+      align-items: stretch;
+    }
+
+    .workspace-grid.inspector-closed {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .left-panel-card {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .left-panel-body {
+      flex: 1;
+    }
+
+    .left-panel-footer {
+      padding: 11px 16px;
+      border-top: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-tertiary);
+    }
+
+    /* Left Panel: Tasks / Activity / Artifacts */
+    .panel-toolbar {
+      padding: 10px 18px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .tab-strip {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .tab-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 550;
+      color: var(--text-secondary);
+      transition: all 0.16s ease;
+    }
+    .tab-btn:hover {
+      color: var(--text-primary);
+      background: var(--bg-hover);
+    }
+    .tab-btn.active {
+      color: var(--text-primary);
+      background: var(--bg-subtle);
+      font-weight: 620;
+    }
+    .tab-btn.active::after {
+      content: '';
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: -11px;
+      height: 2px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+
+    .tab-count {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 99px;
+      background: var(--bg-hover);
+      color: var(--text-secondary);
+    }
+    .tab-btn.active .tab-count {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .toolbar-filters {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .search-box {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .search-box svg {
+      position: absolute;
+      left: 10px;
+      color: var(--text-tertiary);
+      pointer-events: none;
+    }
+    .search-input {
+      height: 30px;
+      width: 190px;
+      padding: 0 10px 0 30px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      font-size: 12.5px;
+      outline: none;
+      transition: all 0.18s ease;
+    }
+    .search-input::placeholder { color: var(--text-tertiary); }
+    .search-input:focus {
+      border-color: var(--accent-border);
+      background: var(--bg-surface);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+      width: 220px;
+    }
+
+    .filter-select {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background-color: var(--bg-surface);
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      outline: none;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 0.16s ease;
+    }
+    .filter-select:hover { border-color: var(--border-strong); color: var(--text-primary); }
+
+    /* Custom Status Filter Dropdown (100% consistent across all browsers) */
+    .custom-dropdown {
+      position: relative;
+      display: inline-block;
+    }
+
+    .dropdown-trigger {
+      height: 30px;
+      padding: 0 10px 0 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+      box-shadow: var(--shadow-xs);
+      transition: all 0.16s ease;
+    }
+    .dropdown-trigger:hover,
+    .custom-dropdown.open .dropdown-trigger {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+      background: var(--bg-hover);
+    }
+    .dropdown-trigger svg {
+      color: var(--text-tertiary);
+      transition: transform 0.18s var(--ease-out);
+    }
+    .custom-dropdown.open .dropdown-trigger svg {
+      transform: rotate(180deg);
+    }
+
+    .dropdown-menu {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 6px);
+      min-width: 132px;
+      padding: 4px;
+      border-radius: 10px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-md);
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+      z-index: 35;
+    }
+    .custom-dropdown.open .dropdown-menu {
+      display: flex;
+      animation: fadeSlideIn 0.14s var(--ease-out);
+    }
+
+    .dropdown-option {
+      width: 100%;
+      padding: 6px 9px;
+      border-radius: 7px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+    .dropdown-option:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .dropdown-option.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    /* Task Table */
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    .task-table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      table-layout: fixed;
+    }
+
+    .task-table th {
+      padding: 10px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-tertiary);
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      white-space: nowrap;
+      letter-spacing: 0.02em;
+    }
+    .task-table th:first-child,
+    .task-table td:first-child { padding-left: 16px; }
+    .task-table th:last-child,
+    .task-table td:last-child { padding-right: 14px; }
+
+    .task-table td {
+      padding: 12px 10px;
+      border-bottom: 1px solid var(--border-hairline);
+      vertical-align: middle;
+      font-size: 13px;
+    }
+
+    .task-table tbody tr {
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+    .task-table tbody tr:last-child td { border-bottom: none; }
+    .task-table tbody tr:hover { background: var(--bg-hover); }
+    .task-table tbody tr.selected {
+      background: var(--accent-soft);
+    }
+
+    .task-name-cell {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .task-id-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+    .task-table tbody tr.selected .task-id-badge {
+      background: var(--bg-surface);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+
+    .task-title-text {
+      font-weight: 560;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .executor-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .executor-mini-emblem {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .executor-name {
+      font-size: 12.5px;
+      font-weight: 550;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+    .executor-model {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .row-update-cell {
+      width: 100%;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .row-progress-inline {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .row-progress-track {
+      width: 96px;
+      height: 3px;
+      border-radius: 99px;
+      background: var(--bg-hover);
+      overflow: hidden;
+    }
+    .row-progress-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #4F46E5, #818CF8);
+      transition: width 0.55s var(--ease-out);
+    }
+
+    .chevron-cell {
+      width: 28px;
+      text-align: right;
+      color: var(--text-tertiary);
+    }
+    .task-table tbody tr:hover .chevron-cell,
+    .task-table tbody tr.selected .chevron-cell {
+      color: var(--accent);
+    }
+
+    /* Activity Log Feed */
+    .log-feed {
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      max-height: 410px;
+      overflow-y: auto;
+    }
+
+    .log-item {
+      display: grid;
+      grid-template-columns: 58px 18px minmax(0, 1fr);
+      gap: 10px;
+      padding: 9px 10px;
+      border-radius: var(--radius-sm);
+      align-items: start;
+      transition: background 0.14s ease;
+    }
+    .log-item:hover { background: var(--bg-hover); }
+
+    .log-time {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      padding-top: 2px;
+    }
+
+    .log-rail {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding-top: 6px;
+    }
+    .log-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+    }
+
+    .log-body {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .log-headline {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 13px;
+    }
+
+    .log-agent-tag {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 5px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-primary);
+    }
+
+    .log-tool-chip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .log-detail {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    /* Artifacts Grid */
+    .artifacts-grid {
+      padding: 16px 18px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 12px;
+    }
+
+    .artifact-card {
+      padding: 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: all 0.18s var(--ease-out);
+      cursor: pointer;
+    }
+    .artifact-card:hover {
+      background: var(--bg-surface);
+      border-color: var(--accent-border);
+      box-shadow: var(--shadow-sm);
+      transform: translateY(-1px);
+    }
+    .artifact-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .artifact-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .artifact-meta {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* ==========================================================================
+       RIGHT PANEL: LIVE AGENT INSPECTOR (Smooth Master-Detail)
+       ========================================================================== */
+    .inspector-card {
+      position: sticky;
+      top: 74px;
+      display: flex;
+      flex-direction: column;
+      animation: fadeSlideIn 0.25s var(--ease-out);
+    }
+
+    .inspector-header {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .inspector-agent-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .inspector-agent-head > div:last-child {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .inspector-title {
+      font-size: 14.5px;
+      font-weight: 650;
+      color: var(--text-primary);
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .inspector-sub {
+      font-size: 12px;
+      color: var(--text-tertiary);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .inspector-body {
+      padding: 15px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    .kpi-mini-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .kpi-box {
+      padding: 9px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+    }
+    .kpi-label {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      font-weight: 500;
+    }
+    .kpi-val {
+      margin-top: 2px;
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      font-weight: 650;
+      color: var(--text-primary);
+    }
+
+    .section-micro-title {
+      font-size: 11.5px;
+      font-weight: 620;
+      color: var(--text-tertiary);
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .step-checklist {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .step-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      padding: 5px 8px;
+      border-radius: 7px;
+      background: var(--bg-subtle);
+    }
+    .step-row.done { color: var(--text-primary); }
+    .step-row.active {
+      color: var(--text-primary);
+      background: var(--accent-soft);
+      font-weight: 550;
+    }
+
+    .stream-terminal {
+      border-radius: var(--radius-md);
+      background: #0F121B;
+      color: #CBD5E1;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 12px 13px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.6;
+      max-height: 175px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .stream-line { display: flex; gap: 8px; }
+    .stream-prefix { color: #64748B; flex-shrink: 0; }
+    .stream-tag { color: #818CF8; font-weight: 600; }
+    .stream-ok { color: #34D399; }
+    .stream-user { color: #FBBF24; }
+    .cursor-blink {
+      display: inline-block;
+      width: 6px;
+      height: 12px;
+      background: #818CF8;
+      vertical-align: middle;
+      margin-left: 3px;
+      animation: softBlink 0.9s steps(2) infinite;
+    }
+
+    .steer-form {
+      display: flex;
+      gap: 7px;
+      padding-top: 2px;
+    }
+
+    .steer-input {
+      flex: 1;
+      height: 34px;
+      padding: 0 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-subtle);
+      font-size: 12.5px;
+      outline: none;
+      transition: all 0.16s ease;
+    }
+    .steer-input:focus {
+      border-color: var(--accent-border);
+      background: var(--bg-surface);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .inspector-footer {
+      padding: 11px 16px;
+      border-top: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* ==========================================================================
+       MODAL / DRAWER OVERLAYS (Team Config & New Delegation)
+       ========================================================================== */
+    .overlay-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(9, 11, 16, 0.45);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .overlay-backdrop.open {
+      display: flex;
+      animation: fadeIn 0.18s ease;
+    }
+
+    .modal-panel {
+      width: 100%;
+      max-width: 520px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+      animation: scaleUp 0.22s var(--ease-spring);
+    }
+
+    .modal-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-title {
+      margin: 0;
+      font-size: 15.5px;
+      font-weight: 650;
+    }
+
+    .modal-body {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-height: 70vh;
+      overflow-y: auto;
+    }
+
+    .modal-footer {
+      padding: 14px 20px;
+      border-top: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .config-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+    }
+
+    .field-label {
+      display: block;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+    }
+
+    .textarea-field {
+      width: 100%;
+      min-height: 82px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-subtle);
+      resize: vertical;
+      outline: none;
+      line-height: 1.5;
+    }
+    .textarea-field:focus {
+      border-color: var(--accent-border);
+      background: var(--bg-surface);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .template-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .template-chip {
+      padding: 5px 10px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      transition: all 0.15s ease;
+    }
+    .template-chip:hover {
+      border-color: var(--accent-border);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    /* Secondary View Placeholder (Compare / History / Stats / Setup) */
+    .secondary-view {
+      display: none;
+      padding: 40px 24px;
+      text-align: center;
+    }
+    .secondary-view.active { display: block; animation: fadeSlideIn 0.2s var(--ease-out); }
+
+    /* Toast Notification */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(16px);
+      padding: 9px 16px;
+      border-radius: var(--radius-pill);
+      background: #0F172A;
+      color: #FFFFFF;
+      font-size: 12.5px;
+      font-weight: 550;
+      box-shadow: var(--shadow-lg);
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.24s var(--ease-spring);
+      z-index: 120;
+    }
+    [data-theme="dark"] .toast {
+      background: #F1F5F9;
+      color: #0F172A;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* ==========================================================================
+       KEYFRAMES & RESPONSIVE
+       ========================================================================== */
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.45; }
+      70% { transform: scale(2.1); opacity: 0; }
+      100% { transform: scale(2.1); opacity: 0; }
+    }
+    @keyframes nodePulse {
+      0% { transform: scale(1); opacity: 0.48; }
+      70% { transform: scale(1.16); opacity: 0; }
+      100% { transform: scale(1.16); opacity: 0; }
+    }
+    @keyframes flowDash {
+      from { stroke-dashoffset: 28; }
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    @keyframes softBlink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+    @keyframes fadeSlideIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    @keyframes scaleUp {
+      from { opacity: 0; transform: scale(0.96) translateY(8px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    @media (max-width: 1120px) {
+      .workspace-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .inspector-card { position: static; }
+    }
+
+    @media (max-width: 720px) {
+      .topbar-inner { padding: 0 14px; }
+      .main { padding: 14px 14px 32px; }
+      .nav-divider, .mode-pill .mode-text { display: none; }
+      .search-input { width: 140px; }
+      .search-input:focus { width: 165px; }
+      .dag-viewport { justify-content: flex-start; }
+    }
+
+    /* ==========================================================================
+       POLISH LAYER — motion system, depth and micro-interactions
+       Everything below refines the rules above; tokens and class names are unchanged.
+       ========================================================================== */
+    :root {
+      --ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
+      --shimmer: rgba(255, 255, 255, 0.55);
+      --ambient-a: rgba(79, 70, 229, 0.07);
+      --ambient-b: rgba(16, 185, 129, 0.05);
+    }
+    [data-theme="dark"] {
+      --shimmer: rgba(255, 255, 255, 0.32);
+      --ambient-a: rgba(99, 102, 241, 0.13);
+      --ambient-b: rgba(16, 185, 129, 0.06);
+    }
+
+    body {
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+      background-image:
+        radial-gradient(1100px 520px at 8% -8%, var(--ambient-a), transparent 62%),
+        radial-gradient(900px 460px at 100% -4%, var(--ambient-b), transparent 60%);
+      background-repeat: no-repeat;
+    }
+
+    .kpi-val, .timer-readout, .metric-item strong, .node-task-stat,
+    .progress-label, .tab-count, .zoom-readout, .summary-pill {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ---- Page choreography: sections rise in one after another ---- */
+    @keyframes riseIn {
+      from { opacity: 0; transform: translateY(12px); }
+    }
+    @keyframes nodeIn {
+      from { opacity: 0; transform: translateY(10px) scale(0.96); }
+    }
+    @keyframes popIn {
+      0% { transform: scale(0.4); opacity: 0; }
+      60% { transform: scale(1.18); opacity: 1; }
+      100% { transform: scale(1); }
+    }
+    @keyframes breathe {
+      0%, 100% { opacity: 0.2; }
+      50% { opacity: 1; }
+    }
+    @keyframes shimmer {
+      from { transform: translateX(-100%); }
+      to { transform: translateX(100%); }
+    }
+    @keyframes flowDots {
+      from { stroke-dashoffset: 14; }
+      to { stroke-dashoffset: 0; }
+    }
+
+    #delegateView > * { animation: riseIn 0.6s var(--ease-out) backwards; }
+    #delegateView > *:nth-child(2) { animation-delay: 0.07s; }
+    #delegateView > *:nth-child(3) { animation-delay: 0.14s; }
+    .secondary-view.active > * { animation: riseIn 0.45s var(--ease-out) backwards; }
+
+    /* ---- Sliding indicators (top nav + panel tabs) ---- */
+    .nav-pills { position: relative; }
+    .nav-indicator {
+      position: absolute;
+      left: 0;
+      top: 3px;
+      bottom: 3px;
+      border-radius: 7px;
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-xs), 0 0 0 1px var(--border-hairline);
+      transition: transform 0.38s var(--ease-spring), width 0.38s var(--ease-spring);
+      pointer-events: none;
+    }
+    .nav-pills.has-indicator .nav-pill { z-index: 1; }
+    .nav-pills.has-indicator .nav-pill.active { background: transparent; box-shadow: none; }
+
+    .tab-strip { position: relative; }
+    .tab-indicator {
+      position: absolute;
+      left: 0;
+      bottom: -11px;
+      height: 2px;
+      border-radius: 2px;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent-glow);
+      transition: transform 0.38s var(--ease-spring), width 0.38s var(--ease-spring);
+      pointer-events: none;
+    }
+    .tab-strip.has-indicator .tab-btn.active::after { display: none; }
+    .tab-btn { transition: color 0.2s ease, background-color 0.2s ease; }
+    .tab-count { transition: background-color 0.2s ease, color 0.2s ease; }
+    .left-panel-body { animation: fadeSlideIn 0.32s var(--ease-out); }
+
+    /* ---- Press feedback ---- */
+    .btn, .icon-btn, .canvas-float-btn, .summary-pill, .template-chip, .mode-pill {
+      transition:
+        transform 0.2s var(--ease-spring),
+        box-shadow 0.2s var(--ease-out),
+        background-color 0.2s var(--ease-out),
+        border-color 0.2s var(--ease-out),
+        color 0.2s var(--ease-out);
+    }
+    .btn:active, .icon-btn:active, .canvas-float-btn:active, .summary-pill:active,
+    .template-chip:active, .mode-pill:active, .nav-pill:active, .tab-btn:active {
+      transform: scale(0.96);
+      transition-duration: 0.06s;
+    }
+    .btn-primary:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 8px 20px -6px rgba(79, 70, 229, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    }
+    .btn-primary:active { transform: translateY(0) scale(0.97); }
+    .surface-card { transition: box-shadow 0.3s var(--ease-out), border-color 0.3s var(--ease-out); }
+    .status-chip { transition: background-color 0.35s ease, color 0.35s ease, border-color 0.35s ease; }
+
+    /* ---- Canvas: stage scales to fit, nodes stagger in ---- */
+    .dag-viewport { transition: min-height 0.3s var(--ease-out), padding 0.3s var(--ease-out); }
+    .dag-stage-wrapper {
+      flex-shrink: 0;
+      transform: none;
+      transition: width 0.34s var(--ease-out), height 0.34s var(--ease-out);
+    }
+    .dag-stage {
+      transform-origin: 0 0;
+      transition: transform 0.34s var(--ease-out);
+    }
+    .dag-viewport.fullscreen { animation: fadeIn 0.24s ease; }
+    .dag-edges { animation: fadeIn 0.7s ease 0.45s backwards; }
+
+    .agent-node {
+      animation: nodeIn 0.6s var(--ease-spring) backwards;
+      animation-delay: calc(var(--i, 0) * 60ms + 0.16s);
+      transition:
+        transform 0.3s var(--ease-spring),
+        box-shadow 0.3s var(--ease-out),
+        border-color 0.3s var(--ease-out),
+        opacity 0.3s ease;
+    }
+    .agent-node:hover { transform: translateY(-3px); }
+    .agent-node:active { transform: translateY(-1px) scale(0.985); transition-duration: 0.08s; }
+    .agent-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .agent-node.selected {
+      box-shadow:
+        0 0 0 1.5px var(--accent),
+        0 0 0 5px var(--accent-soft),
+        0 14px 30px -10px rgba(79, 70, 229, 0.34);
+    }
+
+    /* Running agents breathe; the halo is a separate layer so only opacity animates */
+    .agent-node.status-running::before {
+      content: '';
+      position: absolute;
+      inset: -1px;
+      border-radius: inherit;
+      box-shadow: 0 0 0 4px var(--accent-soft-strong), 0 10px 30px -6px var(--accent-glow);
+      opacity: 0.2;
+      animation: breathe 2.6s ease-in-out infinite;
+      pointer-events: none;
+    }
+    .agent-node.status-running.selected::before { display: none; }
+    .agent-node.paused-anim::before { animation-play-state: paused; }
+
+    .node-status-icon { transition: color 0.3s ease, background-color 0.3s ease; }
+    .node-status-icon.done { animation: popIn 0.5s var(--ease-spring); }
+
+    /* Live progress bars carry a travelling highlight */
+    .mini-fill.running, .seg-bar.running, .row-progress-fill {
+      position: relative;
+      overflow: hidden;
+    }
+    .mini-fill.running::after, .seg-bar.running::after, .row-progress-fill::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent, var(--shimmer), transparent);
+      animation: shimmer 1.9s var(--ease-inout) infinite;
+    }
+    .sim-paused .mini-fill.running::after,
+    .sim-paused .seg-bar.running::after,
+    .sim-paused .row-progress-fill::after { animation-play-state: paused; opacity: 0; }
+
+    .seg-slot { transition: transform 0.22s var(--ease-spring), box-shadow 0.22s ease; }
+    .seg-slot:hover { transform: scaleY(1.6); }
+    .seg-slot.selected { box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 3.5px var(--accent-border); }
+
+    /* Edges: data travels as dots along the active path */
+    .edge-path-base { transition: stroke 0.6s var(--ease-out), opacity 0.3s ease, stroke-width 0.3s ease; }
+    .edge-flow-overlay {
+      stroke-width: 2.8;
+      stroke-dasharray: 0.1 13.9;
+      animation: flowDots 0.75s linear infinite, fadeIn 0.5s ease;
+      transition: opacity 0.3s ease;
+    }
+    .edge-port { transition: fill 0.5s ease, r 0.25s var(--ease-spring), opacity 0.3s ease; }
+
+    /* ---- Table, log, artifacts: only new rows animate in ---- */
+    .task-table tbody tr {
+      transition: background-color 0.22s ease;
+      animation: fadeIn 0.4s ease backwards;
+    }
+    .task-table tbody td:first-child { transition: box-shadow 0.25s var(--ease-out); }
+    .task-table tbody tr.selected td:first-child { box-shadow: inset 2.5px 0 0 var(--accent); }
+    .chevron-cell svg { transition: transform 0.25s var(--ease-spring); }
+    .task-table tbody tr:hover .chevron-cell svg { transform: translateX(3px); }
+
+    .log-item { animation: fadeSlideIn 0.42s var(--ease-out) backwards; }
+    .artifact-card {
+      animation: fadeSlideIn 0.42s var(--ease-out) backwards;
+      transition: transform 0.26s var(--ease-spring), box-shadow 0.26s var(--ease-out), border-color 0.26s ease;
+    }
+    .artifact-card:hover { transform: translateY(-2px); }
+    .artifact-card:active { transform: translateY(0) scale(0.985); }
+
+    /* ---- Inspector ---- */
+    .kpi-box { transition: background-color 0.25s ease, border-color 0.25s ease; }
+    .step-row {
+      transition: background-color 0.35s ease, color 0.35s ease, border-color 0.35s ease, opacity 0.35s ease;
+    }
+    .stream-line { animation: fadeSlideIn 0.36s var(--ease-out) backwards; }
+    .stream-terminal {
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
+      mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
+    }
+
+    /* ---- Modals fade and settle both ways (opening and closing) ---- */
+    .overlay-backdrop {
+      display: flex;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      backdrop-filter: blur(6px) saturate(120%);
+      transition: opacity 0.22s ease, visibility 0s linear 0.22s;
+    }
+    .overlay-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      animation: none;
+      transition: opacity 0.22s ease, visibility 0s;
+    }
+    .modal-panel {
+      animation: none;
+      opacity: 0;
+      transform: translateY(12px) scale(0.97);
+      transition: transform 0.32s var(--ease-spring), opacity 0.2s ease;
+    }
+    .overlay-backdrop.open .modal-panel {
+      opacity: 1;
+      transform: none;
+    }
+
+    /* ---- Team config: provider + model pickers ---- */
+    .emblem-gemini { color: #DB2777; background: #FDF2F8; border: 1px solid rgba(219, 39, 119, 0.18); }
+    [data-theme="dark"] .emblem-gemini { color: #F472B6; background: rgba(236, 72, 153, 0.15); border-color: rgba(244, 114, 182, 0.24); }
+
+    #teamModal .modal-panel { max-width: 620px; }
+    .config-agent { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+    .config-agent .executor-mini-emblem { flex-shrink: 0; transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease; }
+    .config-agent-text { min-width: 0; }
+    .config-agent-name { font-size: 13.5px; font-weight: 600; }
+    .config-agent-task {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .config-pickers { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .config-provider { width: 92px; }
+    .config-model { width: 168px; }
+    @media (max-width: 560px) {
+      .config-row { flex-direction: column; align-items: stretch; }
+      .config-pickers .filter-select { flex: 1; width: auto; }
+    }
+
+    /* ---- Theme switch: circular reveal driven from toggleTheme() ---- */
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+      animation: none;
+      mix-blend-mode: normal;
+    }
+    .theme-switching *,
+    .theme-switching *::before,
+    .theme-switching *::after { transition: none !important; }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.001ms !important;
+        animation-delay: 0s !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- ======================================================================
+       TOP NAVIGATION BAR
+       ====================================================================== -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <a href="#" class="brand" onclick="switchTopNav('delegate'); return false;">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <path d="M12 3L4.5 20H8.6L10.3 15.8H13.7L15.4 20H19.5L12 3ZM11.2 12.6L12 10.4L12.8 12.6H11.2Z" fill="#FFFFFF"/>
+            </svg>
+          </span>
+          <span>AI Arena</span>
+        </a>
+
+        <div class="nav-divider"></div>
+
+        <nav class="nav-pills" aria-label="主导航">
+          <button class="nav-pill active" data-nav="delegate" onclick="switchTopNav('delegate')">Delegate</button>
+          <button class="nav-pill" data-nav="compare" onclick="switchTopNav('compare')">Compare</button>
+          <button class="nav-pill" data-nav="history" onclick="switchTopNav('history')">History</button>
+          <button class="nav-pill" data-nav="stats" onclick="switchTopNav('stats')">Stats</button>
+          <button class="nav-pill" data-nav="setup" onclick="switchTopNav('setup')">Setup</button>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <button class="mode-pill" onclick="resetDemo()" title="点击重置并重播实时演示">
+          <span class="pulse-dot"></span>
+          <span class="mode-text">演示模式</span>
+        </button>
+
+        <button class="icon-btn" id="themeToggleBtn" onclick="toggleTheme()" title="切换浅色 / 深色主题" aria-label="切换主题">
+          <svg id="themeIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+
+        <div class="avatar" title="Alan · Workspace Owner">AL</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ======================================================================
+       MAIN WORKSPACE (DELEGATE — MULTI-AGENT CONSOLE)
+       ====================================================================== -->
+  <main class="main" id="delegateView">
+    <!-- Mission Control Header -->
+    <section class="mission-header">
+      <div class="mission-title-group">
+        <div class="mission-eyebrow">
+          <span>智能体控制台</span>
+          <span>/</span>
+          <span class="mono" id="missionIdBadge">RUN-2026-0418</span>
+          <span>·</span>
+          <span>4 阶段 DAG 编排</span>
+        </div>
+        <div class="mission-title-row">
+          <h1 class="mission-title" id="missionTitle">评估 Billing 模块重构方案</h1>
+          <span class="status-chip running" id="missionStatusBadge">
+            <span class="status-dot"></span>
+            <span id="missionStatusText">运行中</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="mission-actions">
+        <button class="btn btn-secondary" onclick="openTeamModal()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          团队配置
+        </button>
+        <button class="btn btn-primary" onclick="openDelegateModal()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+            <path d="M12 5v14M5 12h14"/>
+          </svg>
+          新建委派
+        </button>
+      </div>
+    </section>
+
+    <!-- Hero Card: Multi-Agent Topology Canvas -->
+    <section class="surface-card">
+      <div class="canvas-header">
+        <div class="canvas-header-left">
+          <div class="metric-pill-group">
+            <span class="metric-item">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              并发 <strong class="tabular">3 路</strong>
+            </span>
+            <span class="metric-sep"></span>
+            <span class="metric-item">
+              Token 消耗 <strong class="mono" id="totalTokens">42.8k</strong>
+            </span>
+            <span class="metric-sep"></span>
+            <span class="metric-item">
+              预估成本 <strong class="mono" id="totalCost">$0.31</strong>
+            </span>
+          </div>
+        </div>
+
+        <div class="playback-bar">
+          <div class="timer-readout mono" title="当前总耗时">
+            <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M12 7v5l3 2"/>
+            </svg>
+            <span id="elapsedTimer">02:34</span>
+          </div>
+
+          <button class="icon-btn" id="playPauseBtn" onclick="togglePlayPause()" title="暂停 / 继续编排运行" aria-label="暂停或继续">
+            <svg id="playPauseIcon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="6" y="4" width="4" height="16" rx="1"/>
+              <rect x="14" y="4" width="4" height="16" rx="1"/>
+            </svg>
+          </button>
+
+          <button class="icon-btn" onclick="resetDemo()" title="重播演示进度" aria-label="重播">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+              <path d="M3 3v5h5"/>
+            </svg>
+          </button>
+
+          <button class="icon-btn" onclick="stopRun()" title="中止当前任务" aria-label="停止">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="5" y="5" width="14" height="14" rx="2.5"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Interactive DAG Canvas -->
+      <div class="dag-viewport" id="dagViewport">
+        <div class="dag-stage-wrapper" id="dagStageWrapper">
+          <div class="dag-stage" id="dagStage">
+            <!-- Stage Column Headers -->
+            <div class="stage-columns">
+              <div class="stage-col-label" style="left: 12px;"><span class="stage-num">01</span> 规划拆解</div>
+              <div class="stage-col-label" style="left: 292px;"><span class="stage-num">02</span> 并行执行</div>
+              <div class="stage-col-label" style="left: 572px;"><span class="stage-num">03</span> 交叉验收</div>
+              <div class="stage-col-label" style="left: 852px;"><span class="stage-num">04</span> 汇总交付</div>
+            </div>
+
+            <!-- Dynamic SVG Edges -->
+            <svg class="dag-edges" id="dagEdgesSvg" viewBox="0 0 1080 360" preserveAspectRatio="none"></svg>
+
+            <!-- Agent Node Cards (rendered via JS for 100% synced state) -->
+            <div id="dagNodesLayer"></div>
+          </div>
+        </div>
+
+        <!-- Floating Canvas Controls -->
+        <div class="canvas-float-controls">
+          <button class="canvas-float-btn" onclick="adjustZoom(-0.1)" title="缩小">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg>
+          </button>
+          <span class="zoom-readout" id="zoomReadout">100%</span>
+          <button class="canvas-float-btn" onclick="adjustZoom(0.1)" title="放大">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button class="canvas-float-btn" onclick="resetZoom()" title="适配视图">
+            <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M3 12h3m12 0h3M12 3v3m0 12v3"/></svg>
+          </button>
+          <button class="canvas-float-btn" id="fullscreenBtn" onclick="toggleFullscreen()" title="全屏画布">
+            <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Unified Progress & Status Filter Bar -->
+      <div class="canvas-footer">
+        <div class="progress-cluster">
+          <div class="progress-label">
+            总进度
+            <strong class="mono" id="progressRatio">2 / 6</strong>
+            <span class="mono" id="progressPct">(33%)</span>
+          </div>
+          <div class="segmented-progress" id="segmentedProgress" title="点击各段快速定位对应智能体"></div>
+        </div>
+
+        <div class="summary-pills">
+          <button class="summary-pill" data-filter="done" onclick="toggleQuickFilter('done')">
+            <span class="dot dot-done"></span>
+            <span class="tabular" id="countDone">2 已通过</span>
+          </button>
+          <button class="summary-pill" data-filter="running" onclick="toggleQuickFilter('running')">
+            <span class="dot dot-running"></span>
+            <span class="tabular" id="countRunning">2 执行中</span>
+          </button>
+          <button class="summary-pill" data-filter="waiting" onclick="toggleQuickFilter('waiting')">
+            <span class="dot dot-waiting"></span>
+            <span class="tabular" id="countWaiting">2 等待中</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Synchronized Master-Detail Grid -->
+    <section class="workspace-grid" id="workspaceGrid">
+      <!-- Left Main Panel -->
+      <div class="surface-card left-panel-card">
+        <div class="panel-toolbar">
+          <div class="tab-strip" role="tablist">
+            <button class="tab-btn active" data-tab="tasks" onclick="switchBottomTab('tasks')">
+              任务列表 <span class="tab-count" id="taskTabCount">6</span>
+            </button>
+            <button class="tab-btn" data-tab="logs" onclick="switchBottomTab('logs')">
+              活动日志 <span class="tab-count" id="logTabCount">8</span>
+            </button>
+            <button class="tab-btn" data-tab="artifacts" onclick="switchBottomTab('artifacts')">
+              阶段产物 <span class="tab-count" id="artifactTabCount">4</span>
+            </button>
+          </div>
+
+          <div class="toolbar-filters" id="taskFiltersBar">
+            <div class="search-box">
+              <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>
+              </svg>
+              <input class="search-input" id="searchInput" type="text" placeholder="搜索任务或执行者..." oninput="renderBottomPanel()" />
+            </div>
+
+            <div class="custom-dropdown" id="statusDropdown">
+              <button type="button" class="dropdown-trigger" onclick="toggleStatusDropdown(event)" aria-haspopup="listbox" aria-expanded="false">
+                <span id="statusFilterLabel">全部状态</span>
+                <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="dropdown-menu" role="listbox">
+                <button type="button" class="dropdown-option active" data-val="all" onclick="selectStatusFilter('all')"><span>全部状态</span></button>
+                <button type="button" class="dropdown-option" data-val="running" onclick="selectStatusFilter('running')"><span>执行中</span><span class="dot dot-running" style="width:6px;height:6px;border-radius:50%;"></span></button>
+                <button type="button" class="dropdown-option" data-val="done" onclick="selectStatusFilter('done')"><span>已通过</span><span class="dot dot-done" style="width:6px;height:6px;border-radius:50%;"></span></button>
+                <button type="button" class="dropdown-option" data-val="waiting" onclick="selectStatusFilter('waiting')"><span>等待中</span><span class="dot dot-waiting" style="width:6px;height:6px;border-radius:50%;"></span></button>
+              </div>
+            </div>
+
+            <button class="icon-btn active" id="toggleInspectorBtn" onclick="toggleInspector()" title="展开 / 收起智能体详情面板">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2"/>
+                <path d="M15 3v18"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Tab 1: Task List Table -->
+        <div id="tabTasksContent" class="table-wrap left-panel-body">
+          <table class="task-table">
+            <colgroup>
+              <col style="width: 24%;" />
+              <col style="width: 22%;" />
+              <col style="width: 11%;" />
+              <col style="width: 8%;" />
+              <col style="width: 31%;" />
+              <col style="width: 4%;" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>任务名称</th>
+                <th>执行者</th>
+                <th>状态</th>
+                <th>耗时</th>
+                <th>最新动态</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="taskTableBody"></tbody>
+          </table>
+        </div>
+
+        <!-- Tab 2: Live Activity Logs -->
+        <div id="tabLogsContent" class="left-panel-body" style="display: none;">
+          <div class="log-feed" id="activityLogFeed"></div>
+        </div>
+
+        <!-- Tab 3: Artifacts -->
+        <div id="tabArtifactsContent" class="left-panel-body" style="display: none;">
+          <div class="artifacts-grid" id="artifactsGrid"></div>
+        </div>
+
+        <div class="left-panel-footer">
+          <span id="leftFooterHint">点击任意任务行或画布节点，右侧实时联动查看思维流与检查点</span>
+          <span class="mono" id="leftFooterCount">6 / 6 项可见</span>
+        </div>
+      </div>
+
+      <!-- Right Detail Panel: Live Agent Inspector -->
+      <aside class="surface-card inspector-card" id="inspectorPanel" aria-label="智能体详情检查器">
+        <div class="inspector-header">
+          <div class="inspector-agent-head">
+            <div class="agent-emblem emblem-codex" id="inspEmblem"></div>
+            <div>
+              <div class="inspector-title" id="inspName">执行者 02</div>
+              <div class="inspector-sub" id="inspSub">GPT-6.3 Astra · T03 分析数据库依赖</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="status-chip running" id="inspStatusChip">
+              <span class="status-dot"></span>
+              <span id="inspStatusText">执行中</span>
+            </span>
+            <button class="icon-btn" style="width:28px;height:28px;" onclick="toggleInspector()" title="收起面板">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="inspector-body">
+          <div class="kpi-mini-grid">
+            <div class="kpi-box">
+              <div class="kpi-label">完成进度</div>
+              <div class="kpi-val" id="inspProgress">68%</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-label">耗时</div>
+              <div class="kpi-val" id="inspDuration">00:46</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-label">Token 用量</div>
+              <div class="kpi-val" id="inspTokens">11.4k</div>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-micro-title">
+              <span>执行检查点</span>
+              <span class="mono" id="inspStepRatio">2 / 4</span>
+            </div>
+            <div class="step-checklist" id="inspChecklist"></div>
+          </div>
+
+          <div>
+            <div class="section-micro-title">
+              <span>实时思维与工具流</span>
+              <span class="mono" style="color:var(--running);" id="inspRate">64 tok/s</span>
+            </div>
+            <div class="stream-terminal" id="inspTerminal"></div>
+          </div>
+
+          <form class="steer-form" onsubmit="sendAgentGuidance(event)">
+            <input class="steer-input" id="steerInput" type="text" placeholder="向当前智能体追加指令或约束..." autocomplete="off" />
+            <button type="submit" class="btn btn-primary" style="height:34px;padding:0 12px;font-size:12.5px;">发送</button>
+          </form>
+        </div>
+
+        <div class="inspector-footer">
+          <span style="font-size:12px;color:var(--text-tertiary);" id="inspContextMeta">上下文窗口 · 28k / 200k</span>
+          <button class="btn btn-secondary" style="height:28px;padding:0 10px;font-size:12px;" onclick="rerunSelectedNode()">重跑该节点</button>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <!-- Secondary Navigation Preview Shell (Compare / History / Stats / Setup) -->
+  <section class="main secondary-view" id="secondaryView">
+    <div class="surface-card" style="padding: 56px 24px; max-width: 680px; margin: 24px auto;">
+      <div style="width:44px;height:44px;margin:0 auto 14px;border-radius:12px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+      </div>
+      <h2 id="secondaryViewTitle" style="margin:0 0 8px;font-size:18px;font-weight:650;">Compare 对比视图</h2>
+      <p id="secondaryViewDesc" style="margin:0 auto 20px;max-width:440px;color:var(--text-secondary);font-size:13.5px;">
+        当前聚焦于 Delegate 智能体控制台主页面重构优化。点击下方返回主控制台查看完整多智能体拓扑编排与实时检查器。
+      </p>
+      <button class="btn btn-primary" onclick="switchTopNav('delegate')">返回 Delegate 智能体控制台</button>
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       MODAL 1: 团队配置 (Team Configuration)
+       ====================================================================== -->
+  <div class="overlay-backdrop" id="teamModal" onclick="if(event.target===this) closeModals()">
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="teamModalTitle">
+      <div class="modal-header">
+        <h3 class="modal-title" id="teamModalTitle">团队模型编排配置</h3>
+        <button class="icon-btn" style="width:28px;height:28px;" onclick="closeModals()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body" id="teamConfigRows"></div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="closeModals()">取消</button>
+        <button class="btn btn-primary" onclick="applyTeamConfig()">保存并应用到拓扑</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL 2: 新建委派 (New Delegation)
+       ====================================================================== -->
+  <div class="overlay-backdrop" id="delegateModal" onclick="if(event.target===this) closeModals()">
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="delegateModalTitle">
+      <div class="modal-header">
+        <h3 class="modal-title" id="delegateModalTitle">新建多智能体委派任务</h3>
+        <button class="icon-btn" style="width:28px;height:28px;" onclick="closeModals()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div>
+          <label class="field-label" for="newMissionName">任务目标名称</label>
+          <input id="newMissionName" class="steer-input" style="width:100%;" value="评估 Billing 模块重构方案" />
+        </div>
+        <div>
+          <span class="field-label">快捷场景模板</span>
+          <div class="template-chips">
+            <button type="button" class="template-chip" onclick="fillTemplate('评估 Billing 模块重构方案', '梳理现有计费接口与数据库外键依赖，输出零停机分阶段迁移方案与兼容性风险清单。')">Billing 模块重构</button>
+            <button type="button" class="template-chip" onclick="fillTemplate('订单系统高并发瓶颈排查', '并行分析慢查询、锁竞争与缓存穿透问题，产出压测验证与改造路线。')">高并发瓶颈排查</button>
+            <button type="button" class="template-chip" onclick="fillTemplate('多租户权限体系安全审计', '全面审计 RBAC 行级隔离、Token 鉴权与 API 越权风险并生成修复 PR。')">多租户安全审计</button>
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="newMissionPrompt">委派上下文与验收标准</label>
+          <textarea id="newMissionPrompt" class="textarea-field">梳理现有计费接口与数据库外键依赖，输出零停机分阶段迁移方案与兼容性风险清单。</textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="closeModals()">取消</button>
+        <button class="btn btn-primary" onclick="launchNewDelegation()">启动智能体编排</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toastEl"></div>
+
+  <script>
+    /* ========================================================================
+       SVG MODEL EMBLEMS (Crisp, modern vector sigils replacing pixel sprites)
+       ======================================================================== */
+    const MODEL_CATALOG = {
+      'Claude Opus':   { cls: 'emblem-opus',   icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/><circle cx="12" cy="12" r="3"/></svg>` },
+      'Codex':         { cls: 'emblem-codex',  icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 6 2 12 8 18"/><polyline points="16 6 22 12 16 18"/><line x1="14" y1="4" x2="10" y2="20"/></svg>` },
+      'Claude Sonnet': { cls: 'emblem-sonnet', icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.4L20 11l-5.4 2.6L12 19l-2.6-5.4L4 11l5.4-2.6L12 3z"/></svg>` },
+      'GPT-5':         { cls: 'emblem-gpt',    icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3.2" transform="rotate(35 12 12)"/><ellipse cx="12" cy="12" rx="8" ry="3.2" transform="rotate(-35 12 12)"/></svg>` },
+      'Claude Haiku':  { cls: 'emblem-sonnet', icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19c0-8 5-13 14-14 0 9-5 14-14 14z"/><path d="M5 19l8-8"/></svg>` },
+      'Gemini Pro':    { cls: 'emblem-gemini', icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5c.6 5 4.5 8.9 9.5 9.5-5 .6-8.900 4.500-9.500 9.500-.6-5-4.5-8.900-9.5-9.500 5-.6 8.900-4.500 9.500-9.500z"/></svg>` },
+      'Gemini Flash':  { cls: 'emblem-gemini', icon: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>` }
+    };
+
+    /* Two-level model picker: provider (tool) first, then the models it offers.
+       The lists mirror the tools configured in arena.py (claude / codex) and the
+       Gemini models from the gemini tool and the Antigravity model cache.
+       Each entry is [display name, emblem]; emblems reuse the sigils above. */
+    const EMBLEMS = {
+      opus:   MODEL_CATALOG['Claude Opus'],
+      sonnet: MODEL_CATALOG['Claude Sonnet'],
+      haiku:  MODEL_CATALOG['Claude Haiku'],
+      fable:  { cls: 'emblem-opus', icon: MODEL_CATALOG['Claude Sonnet'].icon },
+      codex:  MODEL_CATALOG['Codex'],
+      gpt:    MODEL_CATALOG['GPT-5'],
+      gemini: MODEL_CATALOG['Gemini Pro'],
+      flash:  MODEL_CATALOG['Gemini Flash']
+    };
+    const MODEL_PROVIDERS = [
+      { id: 'Claude', entries: [['Claude Fable', 'fable'], ['Claude Opus', 'opus'], ['Claude Sonnet', 'sonnet'], ['Claude Haiku', 'haiku']] },
+      { id: 'Codex',  entries: [['GPT-6.3 Astra', 'codex'], ['GPT-6.2 Sol', 'gpt'], ['GPT-6.2 Astra', 'codex'], ['GPT-6.1 Sol', 'gpt'], ['GPT-6.1 Terra', 'gpt'], ['GPT-6 Luna', 'gpt']] },
+      { id: 'Gemini', entries: [['Gemini 4 Neon', 'gemini'], ['Gemini 4 Carbon', 'gemini'], ['Gemini 4 Hydrogen', 'gemini'], ['Gemini 3.1 Pro', 'gemini'], ['Gemini 3 Pro', 'gemini'], ['Gemini 3 Flash', 'flash'], ['Gemini 2.5 Pro', 'gemini']] }
+    ];
+    MODEL_PROVIDERS.forEach(p => {
+      p.models = p.entries.map(([name, emblem]) => {
+        MODEL_CATALOG[name] = EMBLEMS[emblem];
+        return name;
+      });
+    });
+    function providerOf(model) {
+      return MODEL_PROVIDERS.find(p => p.models.includes(model)) || MODEL_PROVIDERS[1];
+    }
+
+    const STATUS_META = {
+      done:    { label: '已通过', icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>` },
+      running: { label: '执行中', icon: `<svg class="spinner-svg" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>` },
+      waiting: { label: '等待中', icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 1.5"/></svg>` }
+    };
+
+    /* ========================================================================
+       INITIAL ORCHESTRATION DATA (Consistent 2/6 Done · 2 Running · 2 Waiting)
+       ======================================================================== */
+    function createInitialState() {
+      return {
+        missionTitle: '评估 Billing 模块重构方案',
+        elapsedSec: 154, // 02:34
+        isPlaying: true,
+        isStopped: false,
+        selectedId: 'exec-02',
+        hoveredId: null,
+        activeBottomTab: 'tasks',
+        statusFilter: 'all',
+        inspectorOpen: true,
+        zoom: 1,
+        nodes: [
+          {
+            id: 'planner',
+            taskId: 'T01',
+            name: '任务规划',
+            model: 'Claude Opus',
+            taskTitle: '拆解重构范围与依赖边界',
+            status: 'done',
+            progress: 100,
+            durationSec: 24,
+            tokens: 6.4,
+            rate: 0,
+            x: 12, y: 140,
+            summary: '已完成计费域边界划分，拆解 3 路并行调研任务并定义验收门禁',
+            steps: [
+              { text: '扫描 billing-service 仓库结构与路由入口', state: 'done' },
+              { text: '识别核心表与外部支付网关耦合点', state: 'done' },
+              { text: '生成 3 路并行子任务与 DAG 验收标准', state: 'done' }
+            ],
+            stream: [
+              { prefix: '00:04', tag: 'scan', text: '索引 billing/* 共 48 个核心源码文件' },
+              { prefix: '00:15', tag: 'plan', text: '拆分 T02(接口)、T03(数据库)、T04(兼容性) 并行下发' },
+              { prefix: '00:24', ok: true, text: '规划阶段已通过，触发 3 路执行者并发启动' }
+            ]
+          },
+          {
+            id: 'exec-01',
+            taskId: 'T02',
+            name: '执行者 01',
+            model: 'GPT-6.3 Astra',
+            taskTitle: '梳理现有计费接口',
+            status: 'done',
+            progress: 100,
+            durationSec: 72,
+            tokens: 14.2,
+            rate: 0,
+            x: 292, y: 28,
+            summary: '已梳理 12 个计费相关接口，输出 OpenAPI 差异与调用方清单',
+            steps: [
+              { text: '提取 REST / gRPC 全部计费端点定义', state: 'done' },
+              { text: '统计过去 30 天上游调用方流量分布', state: 'done' },
+              { text: '输出 12 个接口契约清单 (计费接口清单.md)', state: 'done' }
+            ],
+            stream: [
+              { prefix: '00:31', tag: 'ast', text: '解析 BillingController 与 WebhookRouter 路由映射' },
+              { prefix: '00:54', tag: 'trace', text: '定位 3 个废弃计费端点仍存在旧版客户端调用' },
+              { prefix: '01:12', ok: true, text: '已生成《计费接口清单.md》，等待交叉验收' }
+            ]
+          },
+          {
+            id: 'exec-02',
+            taskId: 'T03',
+            name: '执行者 02',
+            model: 'GPT-6.3 Astra',
+            taskTitle: '分析数据库依赖',
+            status: 'running',
+            progress: 68,
+            durationSec: 46,
+            tokens: 11.4,
+            rate: 64,
+            x: 292, y: 140,
+            summary: '正在分析计费表的跨库外键与事务锁依赖，已完成 68%',
+            steps: [
+              { text: '解析 billing_invoices 与 ledger_entries DDL', state: 'done' },
+              { text: '绘制外键与索引引用图谱 (14 张关联表)', state: 'done' },
+              { text: '分析结算批处理期间的行级锁竞争', state: 'active' },
+              { text: '输出双写解耦与数据回填策略', state: 'waiting' }
+            ],
+            stream: [
+              { prefix: '01:48', tag: 'sql', text: '读取 schema/billing_v3.sql，检测到 6 处跨模块外键' },
+              { prefix: '02:11', tag: 'graph', text: '发现 orders.invoice_id 存在同步强一致性事务依赖' },
+              { prefix: '02:34', tag: 'eval', text: '正在模拟月结峰值下的双写延迟与锁等待窗口...' }
+            ]
+          },
+          {
+            id: 'exec-03',
+            taskId: 'T04',
+            name: '执行者 03',
+            model: 'Claude Sonnet',
+            taskTitle: '评估接口兼容性',
+            status: 'running',
+            progress: 52,
+            durationSec: 39,
+            tokens: 10.8,
+            rate: 58,
+            x: 292, y: 252,
+            summary: '正在进行下游 SDK 与 Webhook 协议兼容性评估，已完成 52%',
+            steps: [
+              { text: '比对 v1 / v2 账单响应字段变更差异', state: 'done' },
+              { text: '检查 Webhook 签名与重试幂等语义', state: 'active' },
+              { text: '评估灰度路由与版本降级回滚路径', state: 'waiting' }
+            ],
+            stream: [
+              { prefix: '01:55', tag: 'diff', text: '识别 4 个破坏性字段重命名 (amount_cents → minor_units)' },
+              { prefix: '02:20', tag: 'check', text: '校验 7 个外部合作方 Webhook 消费端容错能力' },
+              { prefix: '02:34', tag: 'eval', text: '正在编写兼容层 Adapter 映射规则与灰度方案...' }
+            ]
+          },
+          {
+            id: 'reviewer',
+            taskId: 'T05',
+            name: '结果验收',
+            model: 'Claude Opus',
+            taskTitle: '交叉验收并设计迁移步骤',
+            status: 'waiting',
+            progress: 0,
+            durationSec: 0,
+            tokens: 0,
+            rate: 0,
+            x: 572, y: 140,
+            summary: '等待执行者 01 / 02 / 03 全部完成后自动启动交叉验收',
+            steps: [
+              { text: '核验三路调研结论一致性与遗漏项', state: 'waiting' },
+              { text: '编排零停机 5 步迁移与回滚方案', state: 'waiting' },
+              { text: '签署技术风险门禁检查单', state: 'waiting' }
+            ],
+            stream: [
+              { prefix: '--:--', tag: 'queue', text: '已就绪，等待上游节点 [T03, T04] 完成汇报...' }
+            ]
+          },
+          {
+            id: 'synthesizer',
+            taskId: 'T06',
+            name: '最终汇总',
+            model: 'GPT-6.2 Sol',
+            taskTitle: '生成架构决策与评审报告',
+            status: 'waiting',
+            progress: 0,
+            durationSec: 0,
+            tokens: 0,
+            rate: 0,
+            x: 852, y: 140,
+            summary: '等待验收通过后汇总高管摘要、排期估算与重构 RFC 文档',
+            steps: [
+              { text: '整合接口、数据库与兼容性最终结论', state: 'waiting' },
+              { text: '生成重构 RFC 与里程碑甘特排期', state: 'waiting' }
+            ],
+            stream: [
+              { prefix: '--:--', tag: 'queue', text: '等待 [结果验收] 输出验收通过信号...' }
+            ]
+          }
+        ],
+        edges: [
+          { from: 'planner',  to: 'exec-01' },
+          { from: 'planner',  to: 'exec-02' },
+          { from: 'planner',  to: 'exec-03' },
+          { from: 'exec-01',  to: 'reviewer' },
+          { from: 'exec-02',  to: 'reviewer' },
+          { from: 'exec-03',  to: 'reviewer' },
+          { from: 'reviewer', to: 'synthesizer' }
+        ],
+        logs: [
+          { time: '02:34', agent: '执行者 02', tool: 'analyze_locks', type: 'running', text: '正在模拟月结峰值下的双写延迟与事务锁窗口（进度 68%）' },
+          { time: '02:29', agent: '执行者 03', tool: 'compat_diff', type: 'running', text: '完成 Webhook 签名与幂等性校验，建议保留双版本 Header 兼容（进度 52%）' },
+          { time: '02:11', agent: '执行者 02', tool: 'graph_deps', type: 'running', text: '检测到 orders.invoice_id 存在跨模块强事务引用，已标记为高优先级解耦项' },
+          { time: '01:55', agent: '执行者 03', tool: 'schema_diff', type: 'running', text: '发现 4 处破坏性字段变更，正在生成兼容 Adapter 方案' },
+          { time: '01:36', agent: '执行者 01', tool: 'export_doc', type: 'done', text: '已完成全部 12 个计费接口梳理并产出《计费接口清单.md》' },
+          { time: '00:25', agent: '编排引擎', tool: 'fan_out', type: 'done', text: '并行调度 3 路执行者（GPT-6.3 Astra × 2, Claude Sonnet × 1）' },
+          { time: '00:24', agent: '任务规划', tool: 'plan_dag', type: 'done', text: '任务拆解完成，定义 6 个阶段节点与自动交叉验收门禁' },
+          { time: '00:00', agent: '编排引擎', tool: 'init_run', type: 'done', text: '启动委派任务《评估 Billing 模块重构方案》' }
+        ],
+        artifacts: [
+          { name: '计费接口清单.md', owner: '执行者 01 · GPT-6.3 Astra', size: '18.4 KB', status: '已生成', ready: true, desc: '涵盖 12 个 REST/gRPC 计费端点、调用方流量占比与废弃接口标记。' },
+          { name: 'DB依赖关系图谱.svg', owner: '执行者 02 · GPT-6.3 Astra', size: '生成中 (68%)', status: '实时更新', ready: false, desc: '14 张计费关联表的外键拓扑、锁热点与双写切流建议。' },
+          { name: '兼容性评估报告.md', owner: '执行者 03 · Claude Sonnet', size: '生成中 (52%)', status: '实时更新', ready: false, desc: 'v1/v2 字段变更映射矩阵、Webhook 容错策略与灰度开关设计。' },
+          { name: 'Billing重构RFC终稿.md', owner: '最终汇总 · GPT-6.2 Sol', size: '待生成', status: '队列中', ready: false, desc: '包含 5 步零停机迁移路线图、回滚预案与研发工期评估。' }
+        ]
+      };
+    }
+
+    let state = createInitialState();
+    let simTimer = null;
+
+    /* ========================================================================
+       HELPERS
+       ======================================================================== */
+    function formatTime(sec) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function getNode(id) {
+      return state.nodes.find(n => n.id === id);
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toastEl');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove('show'), 2400);
+    }
+
+    function getConnectedNodeIds(nodeId) {
+      const set = new Set([nodeId]);
+      state.edges.forEach(e => {
+        if (e.from === nodeId) set.add(e.to);
+        if (e.to === nodeId) set.add(e.from);
+      });
+      return set;
+    }
+
+    /* ========================================================================
+       RENDER: TOPOLOGY GRAPH (Nodes + Pixel-Exact Curved SVG Edges)
+       ======================================================================== */
+    /* ------------------------------------------------------------------------
+       SMOOTH RENDERING HELPERS
+       morph(): patch the live DOM towards new markup instead of replacing it,
+       so width/colour transitions run and spinners/pulses never restart.
+       Children carrying data-key are matched by key; the rest by position.
+       ------------------------------------------------------------------------ */
+    const REDUCE_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    function morph(container, html) {
+      const next = container.cloneNode(false);
+      next.innerHTML = html;
+      morphChildren(container, next);
+    }
+
+    function morphKey(n) {
+      return n.nodeType === 1 ? n.getAttribute('data-key') : null;
+    }
+
+    function morphChildren(from, to) {
+      const keyed = new Map();
+      for (const c of from.children) {
+        const k = c.getAttribute('data-key');
+        if (k) keyed.set(k, c);
+      }
+      let cur = from.firstChild;
+      let nxt = to.firstChild;
+      while (nxt) {
+        const following = nxt.nextSibling;
+        const k = morphKey(nxt);
+        let match = null;
+        if (k) {
+          if (keyed.has(k)) { match = keyed.get(k); keyed.delete(k); }
+        } else if (cur && !morphKey(cur) && cur.nodeType === nxt.nodeType &&
+                   (cur.nodeType !== 1 || (cur.nodeName === nxt.nodeName && cur.namespaceURI === nxt.namespaceURI))) {
+          match = cur;
+        }
+        if (match) {
+          if (match === cur) cur = cur.nextSibling;
+          else from.insertBefore(match, cur);
+          morphNode(match, nxt);
+        } else {
+          from.insertBefore(nxt, cur);
+        }
+        nxt = following;
+      }
+      while (cur) {
+        const gone = cur;
+        cur = cur.nextSibling;
+        from.removeChild(gone);
+      }
+    }
+
+    function morphNode(a, b) {
+      if (a.nodeType !== 1) {
+        if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue;
+        return;
+      }
+      for (const attr of Array.from(a.attributes)) {
+        if (!b.hasAttribute(attr.name)) a.removeAttribute(attr.name);
+      }
+      for (const attr of Array.from(b.attributes)) {
+        if (a.getAttribute(attr.name) !== attr.value) a.setAttribute(attr.name, attr.value);
+      }
+      morphChildren(a, b);
+    }
+
+    function hashKey(str) {
+      let h = 5381;
+      for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+      return 'k' + (h >>> 0).toString(36);
+    }
+
+    /* Count a number towards its new value instead of jumping. `scope` resets the
+       tween when the element starts describing something else (another agent). */
+    function tweenNum(el, to, fmt, scope) {
+      if (!el) return;
+      const from = el._numVal;
+      cancelAnimationFrame(el._numRaf);
+      if (REDUCE_MOTION.matches || document.hidden || from === undefined || el._numScope !== scope || from === to) {
+        el._numVal = to;
+        el._numScope = scope;
+        el.textContent = fmt(to);
+        return;
+      }
+      const start = performance.now();
+      const dur = 620;
+      const step = now => {
+        const t = Math.min(1, (now - start) / dur);
+        const v = t === 1 ? to : from + (to - from) * (1 - Math.pow(1 - t, 3));
+        el._numVal = v;
+        el.textContent = fmt(v);
+        if (t < 1) el._numRaf = requestAnimationFrame(step);
+      };
+      el._numRaf = requestAnimationFrame(step);
+    }
+
+    /* Sliding indicator shared by the top nav and the panel tabs */
+    function placeIndicator(stripSel, activeSel, indCls, inset) {
+      const strip = document.querySelector(stripSel);
+      if (!strip) return;
+      let ind = strip.querySelector('.' + indCls);
+      const first = !ind;
+      if (first) {
+        ind = document.createElement('span');
+        ind.className = indCls;
+        ind.setAttribute('aria-hidden', 'true');
+        strip.prepend(ind);
+        strip.classList.add('has-indicator');
+      }
+      const active = strip.querySelector(activeSel);
+      if (!active || !active.offsetWidth) return;
+      if (first) ind.style.transition = 'none';
+      ind.style.width = `${active.offsetWidth - inset * 2}px`;
+      ind.style.transform = `translateX(${active.offsetLeft + inset}px)`;
+      if (first) { void ind.offsetWidth; ind.style.transition = ''; }
+    }
+
+    function syncIndicators() {
+      placeIndicator('.nav-pills', '.nav-pill.active', 'nav-indicator', 0);
+      placeIndicator('.tab-strip', '.tab-btn.active', 'tab-indicator', 12);
+    }
+
+    function renderTopology() {
+      const nodesLayer = document.getElementById('dagNodesLayer');
+      const hoveredConnected = state.hoveredId ? getConnectedNodeIds(state.hoveredId) : null;
+
+      morph(nodesLayer, state.nodes.map((node, idx) => {
+        const modelInfo = MODEL_CATALOG[node.model] || MODEL_CATALOG['Codex'];
+        const statusInfo = STATUS_META[node.status];
+        const isSelected = node.id === state.selectedId;
+        const isDimmed = hoveredConnected && !hoveredConnected.has(node.id);
+        const pausedCls = (!state.isPlaying || state.isStopped) ? 'paused-anim' : '';
+        const statLabel = node.status === 'done'
+          ? formatTime(node.durationSec)
+          : node.status === 'running'
+            ? `${node.progress}%`
+            : '队列中';
+
+        return `
+          <div
+            class="agent-node status-${node.status} ${isSelected ? 'selected' : ''} ${isDimmed ? 'dimmed' : ''} ${pausedCls}"
+            data-node-id="${node.id}"
+            data-key="${node.id}"
+            style="left:${node.x}px; top:${node.y}px; --i:${idx};"
+            onclick="selectNode('${node.id}')"
+            onmouseenter="setHoverNode('${node.id}')"
+            onmouseleave="setHoverNode(null)"
+            role="button"
+            tabindex="0"
+          >
+            <div class="node-top">
+              <div class="agent-emblem ${modelInfo.cls}">
+                ${modelInfo.icon}
+              </div>
+              <div class="node-identity">
+                <div class="node-name-row">
+                  <span class="node-name">${node.name}</span>
+                  <span class="node-status-icon ${node.status}" title="${statusInfo.label}">
+                    ${statusInfo.icon}
+                  </span>
+                </div>
+                <div class="node-model">${node.model}</div>
+              </div>
+            </div>
+            <div class="node-footer">
+              <div class="node-task-meta">
+                <span class="node-task-caption">${node.taskTitle}</span>
+                <span class="node-task-stat">${statLabel}</span>
+              </div>
+              <div class="mini-track">
+                <div class="mini-fill ${node.status}" style="width:${node.progress}%"></div>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join(''));
+
+      renderEdges();
+    }
+
+    function renderEdges() {
+      const svg = document.getElementById('dagEdgesSvg');
+      const pausedCls = (!state.isPlaying || state.isStopped) ? 'paused' : '';
+      let html = '';
+
+      state.edges.forEach(edge => {
+        const srcEl = document.querySelector(`.agent-node[data-node-id="${edge.from}"]`);
+        const dstEl = document.querySelector(`.agent-node[data-node-id="${edge.to}"]`);
+        if (!srcEl || !dstEl) return;
+
+        const srcNode = getNode(edge.from);
+        const dstNode = getNode(edge.to);
+
+        // Pixel-exact ports measured directly from unscaled stage coordinates
+        const x1 = srcEl.offsetLeft + srcEl.offsetWidth;
+        const y1 = srcEl.offsetTop + srcEl.offsetHeight / 2;
+        const x2 = dstEl.offsetLeft;
+        const y2 = dstEl.offsetTop + dstEl.offsetHeight / 2;
+        const dx = Math.max(42, (x2 - x1) * 0.52);
+        const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+
+        let edgeState = 'pending';
+        if (srcNode.status === 'done' && dstNode.status === 'done') edgeState = 'done';
+        else if (srcNode.status === 'done' && dstNode.status === 'running') edgeState = 'active';
+        else if (srcNode.status === 'running' && dstNode.status === 'waiting') edgeState = 'active';
+
+        const isHoverRelevant = state.hoveredId && (edge.from === state.hoveredId || edge.to === state.hoveredId);
+        const isDimmed = state.hoveredId && !isHoverRelevant;
+        const highlightCls = isHoverRelevant ? 'highlighted' : '';
+        const dimCls = isDimmed ? 'dimmed' : '';
+
+        const ek = `${edge.from}-${edge.to}`;
+        html += `<path data-key="b-${ek}" class="edge-path-base ${edgeState} ${highlightCls} ${dimCls}" d="${d}" />`;
+
+        if (edgeState === 'active') {
+          html += `<path data-key="f-${ek}" class="edge-flow-overlay ${pausedCls} ${dimCls}" d="${d}" />`;
+        }
+
+        const portFill = edgeState === 'done'
+          ? 'var(--success-dot)'
+          : edgeState === 'active'
+            ? 'var(--edge-active)'
+            : 'var(--waiting-dot)';
+
+        html += `<circle data-key="s-${ek}" class="edge-port" cx="${x1}" cy="${y1}" r="${isHoverRelevant ? 3.8 : 3}" fill="${portFill}" opacity="${isDimmed ? 0.2 : 0.95}" />`;
+        html += `<circle data-key="t-${ek}" class="edge-port" cx="${x2}" cy="${y2}" r="${isHoverRelevant ? 3.8 : 3}" fill="${portFill}" opacity="${isDimmed ? 0.2 : 0.95}" />`;
+      });
+
+      morph(svg, html);
+    }
+
+    /* ========================================================================
+       RENDER: PROGRESS BAR, METRICS & HEADER STATUS
+       ======================================================================== */
+    function renderMetricsAndProgress() {
+      const doneCount = state.nodes.filter(n => n.status === 'done').length;
+      const runCount = state.nodes.filter(n => n.status === 'running').length;
+      const waitCount = state.nodes.filter(n => n.status === 'waiting').length;
+      const total = state.nodes.length;
+      const avgPct = Math.round(state.nodes.reduce((sum, n) => sum + n.progress, 0) / total);
+
+      document.getElementById('missionTitle').textContent = state.missionTitle;
+      document.getElementById('elapsedTimer').textContent = formatTime(state.elapsedSec);
+
+      const totalTok = state.nodes.reduce((s, n) => s + n.tokens, 0);
+      tweenNum(document.getElementById('totalTokens'), totalTok, v => `${v.toFixed(1)}k`);
+      tweenNum(document.getElementById('totalCost'), totalTok, v => `$${(v * 0.0072).toFixed(2)}`);
+
+      document.getElementById('progressRatio').textContent = `${doneCount} / ${total}`;
+      tweenNum(document.getElementById('progressPct'), avgPct, v => `(${Math.round(v)}%)`);
+      document.body.classList.toggle('sim-paused', !state.isPlaying || state.isStopped);
+      document.getElementById('countDone').textContent = `${doneCount} 已通过`;
+      document.getElementById('countRunning').textContent = `${runCount} 执行中`;
+      document.getElementById('countWaiting').textContent = `${waitCount} 等待中`;
+
+      // Mission status badge
+      const badge = document.getElementById('missionStatusBadge');
+      const badgeText = document.getElementById('missionStatusText');
+      badge.className = 'status-chip';
+      if (doneCount === total) {
+        badge.classList.add('done');
+        badgeText.textContent = '全部通过';
+      } else if (state.isStopped) {
+        badge.classList.add('waiting');
+        badgeText.textContent = '已中止';
+      } else if (!state.isPlaying) {
+        badge.classList.add('paused');
+        badgeText.textContent = '已暂停';
+      } else {
+        badge.classList.add('running');
+        badgeText.textContent = '运行中';
+      }
+
+      // Segmented progress slots (clickable!)
+      const segEl = document.getElementById('segmentedProgress');
+      morph(segEl, state.nodes.map(n => `
+        <div class="seg-slot ${n.id === state.selectedId ? 'selected' : ''}" data-key="${n.id}" onclick="selectNode('${n.id}')" title="${n.name} (${n.taskId}) · ${n.progress}%">
+          <div class="seg-bar ${n.status}" style="width:${n.status === 'done' ? 100 : n.progress}%"></div>
+        </div>
+      `).join(''));
+
+      // Sync quick filter pill highlights
+      document.querySelectorAll('.summary-pill').forEach(pill => {
+        pill.classList.toggle('active-filter', state.statusFilter === pill.dataset.filter);
+      });
+
+      // Play/pause button icon
+      const ppIcon = document.getElementById('playPauseIcon');
+      if (state.isPlaying && !state.isStopped && doneCount < total) {
+        ppIcon.innerHTML = `<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>`;
+      } else {
+        ppIcon.innerHTML = `<polygon points="6 4 20 12 6 20 6 4"/>`;
+      }
+    }
+
+    /* ========================================================================
+       RENDER: BOTTOM PANEL (Task Table / Activity Logs / Artifacts)
+       ======================================================================== */
+    function renderBottomPanel() {
+      const q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+      const filter = state.statusFilter;
+
+      const filtered = state.nodes.filter(n => {
+        const matchStatus = filter === 'all' || n.status === filter;
+        const matchQuery = !q ||
+          n.taskId.toLowerCase().includes(q) ||
+          n.taskTitle.toLowerCase().includes(q) ||
+          n.name.toLowerCase().includes(q) ||
+          n.model.toLowerCase().includes(q) ||
+          n.summary.toLowerCase().includes(q);
+        return matchStatus && matchQuery;
+      });
+
+      document.getElementById('taskTabCount').textContent = state.nodes.length;
+      document.getElementById('logTabCount').textContent = state.logs.length;
+      document.getElementById('artifactTabCount').textContent = state.artifacts.length;
+      const footerCount = document.getElementById('leftFooterCount');
+      if (footerCount) footerCount.textContent = `${filtered.length} / ${state.nodes.length} 项可见`;
+
+      // Render Task Table
+      const tbody = document.getElementById('taskTableBody');
+      if (filtered.length === 0) {
+        morph(tbody, `<tr data-key="empty" class="empty-row"><td colspan="6" style="text-align:center;padding:34px 16px;color:var(--text-tertiary);">没有匹配当前筛选条件的任务</td></tr>`);
+      } else {
+        morph(tbody, filtered.map(n => {
+          const m = MODEL_CATALOG[n.model] || MODEL_CATALOG['Codex'];
+          const s = STATUS_META[n.status];
+          const isSel = n.id === state.selectedId;
+          return `
+            <tr data-key="${n.id}" class="${isSel ? 'selected' : ''}" onclick="selectNode('${n.id}', true)">
+              <td>
+                <div class="task-name-cell">
+                  <span class="task-id-badge">${n.taskId}</span>
+                  <span class="task-title-text">${n.taskTitle}</span>
+                </div>
+              </td>
+              <td>
+                <div class="executor-chip">
+                  <span class="executor-mini-emblem ${m.cls}">${m.icon.replace('width="17" height="17"', 'width="12" height="12"')}</span>
+                  <span class="executor-name">${n.name}</span>
+                  <span class="executor-model">(${n.model})</span>
+                </div>
+              </td>
+              <td>
+                <span class="status-chip ${n.status}">
+                  ${n.status === 'running'
+                    ? `<svg class="spinner-svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`
+                    : `<span class="status-dot"></span>`
+                  }
+                  ${s.label}
+                </span>
+              </td>
+              <td class="mono" data-row-duration="${n.id}" style="color:var(--text-secondary);font-size:12.5px;">
+                ${n.durationSec > 0 ? formatTime(n.durationSec) : '--:--'}
+              </td>
+              <td>
+                <div class="row-update-cell" title="${n.summary}">${n.summary}</div>
+                ${n.status === 'running' ? `
+                  <div class="row-progress-inline">
+                    <div class="row-progress-track"><div class="row-progress-fill" style="width:${n.progress}%"></div></div>
+                    <span class="mono" style="font-size:11px;color:var(--running);font-weight:600;">${n.progress}%</span>
+                  </div>
+                ` : ''}
+              </td>
+              <td class="chevron-cell">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+              </td>
+            </tr>
+          `;
+        }).join(''));
+      }
+
+      // Render Activity Logs
+      const logFeed = document.getElementById('activityLogFeed');
+      morph(logFeed, state.logs.map(item => `
+        <div class="log-item" data-key="${hashKey(item.time + '|' + item.agent + '|' + item.tool + '|' + item.text)}">
+          <div class="log-time">${item.time}</div>
+          <div class="log-rail">
+            <span class="log-dot ${item.type === 'done' ? 'dot-done' : item.type === 'running' ? 'dot-running' : 'dot-waiting'}"></span>
+          </div>
+          <div class="log-body">
+            <div class="log-headline">
+              <span class="log-agent-tag">${item.agent}</span>
+              <span class="log-tool-chip">${item.tool}</span>
+            </div>
+            <div class="log-detail">${item.text}</div>
+          </div>
+        </div>
+      `).join(''));
+
+      // Render Artifacts
+      const artGrid = document.getElementById('artifactsGrid');
+      morph(artGrid, state.artifacts.map(a => `
+        <div class="artifact-card" data-key="${hashKey(a.name)}" onclick="showToast('已打开产物预览：${a.name}')">
+          <div class="artifact-top">
+            <span class="artifact-name">${a.name}</span>
+            <span class="status-chip ${a.ready ? 'done' : a.status === '实时更新' ? 'running' : 'waiting'}" style="height:21px;font-size:11px;padding:0 8px;">${a.status}</span>
+          </div>
+          <div style="font-size:12px;color:var(--text-secondary);line-height:1.45;">${a.desc}</div>
+          <div class="artifact-meta">
+            <span>${a.owner}</span>
+            <span class="mono">${a.size}</span>
+          </div>
+        </div>
+      `).join(''));
+
+      syncIndicators();
+    }
+
+    /* ========================================================================
+       RENDER: RIGHT LIVE AGENT INSPECTOR
+       ======================================================================== */
+    function renderInspector() {
+      const grid = document.getElementById('workspaceGrid');
+      const panel = document.getElementById('inspectorPanel');
+      const toggleBtn = document.getElementById('toggleInspectorBtn');
+
+      grid.classList.toggle('inspector-closed', !state.inspectorOpen);
+      panel.style.display = state.inspectorOpen ? 'flex' : 'none';
+      toggleBtn.classList.toggle('active', state.inspectorOpen);
+
+      const node = getNode(state.selectedId) || state.nodes[0];
+      const modelInfo = MODEL_CATALOG[node.model] || MODEL_CATALOG['Codex'];
+      const statusInfo = STATUS_META[node.status];
+
+      const emblem = document.getElementById('inspEmblem');
+      emblem.className = `agent-emblem ${modelInfo.cls}`;
+      emblem.innerHTML = modelInfo.icon;
+
+      document.getElementById('inspName').textContent = node.name;
+      const inspSubEl = document.getElementById('inspSub');
+      inspSubEl.textContent = `${node.model} · ${node.taskId} ${node.taskTitle}`;
+      inspSubEl.title = `${node.model} · ${node.taskId} ${node.taskTitle}`;
+
+      const chip = document.getElementById('inspStatusChip');
+      chip.className = `status-chip ${node.status}`;
+      document.getElementById('inspStatusText').textContent = statusInfo.label;
+
+      const nodeChanged = renderInspector._lastId !== node.id;
+      tweenNum(document.getElementById('inspProgress'), node.progress, v => `${Math.round(v)}%`, node.id);
+      document.getElementById('inspDuration').textContent = node.durationSec > 0 ? formatTime(node.durationSec) : '--:--';
+      tweenNum(document.getElementById('inspTokens'), node.tokens, v => `${v.toFixed(1)}k`, node.id);
+
+      const doneSteps = node.steps.filter(s => s.state === 'done').length;
+      document.getElementById('inspStepRatio').textContent = `${doneSteps} / ${node.steps.length}`;
+      document.getElementById('inspRate').textContent = node.status === 'running' && state.isPlaying && !state.isStopped
+        ? `${node.rate} tok/s`
+        : node.status === 'done' ? '已完成' : '待调度';
+
+      morph(document.getElementById('inspChecklist'), node.steps.map(s => {
+        const icon = s.state === 'done'
+          ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--success-dot)" stroke-width="2.6" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>`
+          : s.state === 'active'
+            ? `<svg class="spinner-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`
+            : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" stroke-width="2"><circle cx="12" cy="12" r="7"/></svg>`;
+        return `<div class="step-row ${s.state}">${icon}<span>${s.text}</span></div>`;
+      }).join(''));
+
+      const terminal = document.getElementById('inspTerminal');
+      morph(terminal, node.stream.map((line, idx) => {
+        const isLast = idx === node.stream.length - 1;
+        const cursor = (isLast && node.status === 'running' && state.isPlaying && !state.isStopped)
+          ? `<span class="cursor-blink"></span>` : '';
+        if (line.ok) {
+          return `<div class="stream-line"><span class="stream-prefix">${line.prefix}</span><span class="stream-ok">✓ ${line.text}</span></div>`;
+        }
+        if (line.user) {
+          return `<div class="stream-line"><span class="stream-prefix">${line.prefix}</span><span class="stream-user">› [人工指令] ${line.text}</span></div>`;
+        }
+        return `<div class="stream-line"><span class="stream-prefix">${line.prefix}</span><span><span class="stream-tag">[${line.tag}]</span> ${line.text}${cursor}</span></div>`;
+      }).join(''));
+      if (nodeChanged || REDUCE_MOTION.matches) {
+        terminal.scrollTop = terminal.scrollHeight;
+      } else {
+        terminal.scrollTo({ top: terminal.scrollHeight, behavior: 'smooth' });
+      }
+
+      // Cross-fade the detail content when another agent is selected
+      if (nodeChanged && renderInspector._lastId && state.inspectorOpen && !REDUCE_MOTION.matches) {
+        panel.querySelectorAll('.inspector-agent-head, .inspector-body').forEach(el => {
+          el.animate(
+            [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
+            { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+          );
+        });
+      }
+      renderInspector._lastId = node.id;
+
+      const ctxUsed = Math.round(12 + node.tokens * 1.4);
+      document.getElementById('inspContextMeta').textContent = `上下文窗口 · ${ctxUsed}k / 200k`;
+    }
+
+    function renderAll() {
+      renderMetricsAndProgress();
+      renderTopology();
+      renderBottomPanel();
+      renderInspector();
+    }
+
+    /* ========================================================================
+       INTERACTIONS & CONTROLS
+       ======================================================================== */
+    function selectNode(id, ensureInspectorOpen = false) {
+      state.selectedId = id;
+      if (ensureInspectorOpen && !state.inspectorOpen) {
+        state.inspectorOpen = true;
+      }
+      renderAll();
+    }
+
+    function setHoverNode(id) {
+      if (state.hoveredId === id) return;
+      state.hoveredId = id;
+      renderTopology();
+    }
+
+    function toggleInspector() {
+      state.inspectorOpen = !state.inspectorOpen;
+      renderInspector();
+    }
+
+    function switchBottomTab(tab) {
+      state.activeBottomTab = tab;
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === tab);
+      });
+      document.getElementById('tabTasksContent').style.display = tab === 'tasks' ? 'block' : 'none';
+      document.getElementById('tabLogsContent').style.display = tab === 'logs' ? 'block' : 'none';
+      document.getElementById('tabArtifactsContent').style.display = tab === 'artifacts' ? 'block' : 'none';
+      document.getElementById('searchInput').parentElement.style.display = tab === 'tasks' ? 'inline-flex' : 'none';
+      document.getElementById('statusDropdown').style.display = tab === 'tasks' ? 'inline-block' : 'none';
+      syncIndicators();
+    }
+
+    const STATUS_FILTER_LABELS = { all: '全部状态', running: '执行中', done: '已通过', waiting: '等待中' };
+
+    function syncStatusDropdownUI() {
+      const label = document.getElementById('statusFilterLabel');
+      if (label) label.textContent = STATUS_FILTER_LABELS[state.statusFilter] || '全部状态';
+      document.querySelectorAll('#statusDropdown .dropdown-option').forEach(opt => {
+        opt.classList.toggle('active', opt.dataset.val === state.statusFilter);
+      });
+    }
+
+    function toggleStatusDropdown(e) {
+      e.stopPropagation();
+      const dd = document.getElementById('statusDropdown');
+      dd.classList.toggle('open');
+    }
+
+    function selectStatusFilter(val) {
+      state.statusFilter = val;
+      document.getElementById('statusDropdown').classList.remove('open');
+      syncStatusDropdownUI();
+      renderMetricsAndProgress();
+      renderBottomPanel();
+    }
+
+    function toggleQuickFilter(status) {
+      state.statusFilter = state.statusFilter === status ? 'all' : status;
+      syncStatusDropdownUI();
+      if (state.activeBottomTab !== 'tasks') switchBottomTab('tasks');
+      renderMetricsAndProgress();
+      renderBottomPanel();
+    }
+
+    function togglePlayPause() {
+      const allDone = state.nodes.every(n => n.status === 'done');
+      if (allDone || state.isStopped) {
+        resetDemo();
+        return;
+      }
+      state.isPlaying = !state.isPlaying;
+      renderAll();
+      showToast(state.isPlaying ? '编排已恢复运行' : '编排已暂停');
+    }
+
+    function stopRun() {
+      state.isPlaying = false;
+      state.isStopped = true;
+      renderAll();
+      showToast('已中止当前编排任务，点击播放或重播可重新运行');
+    }
+
+    function resetDemo() {
+      const keepTheme = document.documentElement.getAttribute('data-theme');
+      const keepTitle = state.missionTitle;
+      state = createInitialState();
+      state.missionTitle = keepTitle;
+      document.documentElement.setAttribute('data-theme', keepTheme);
+      syncStatusDropdownUI();
+      document.getElementById('searchInput').value = '';
+      renderAll();
+      showToast('已重置为初始实时演示状态');
+    }
+
+    function sendAgentGuidance(e) {
+      e.preventDefault();
+      const input = document.getElementById('steerInput');
+      const msg = input.value.trim();
+      if (!msg) return;
+      const node = getNode(state.selectedId);
+      const t = formatTime(state.elapsedSec);
+      node.stream.push({ prefix: t, user: true, text: msg });
+      node.stream.push({ prefix: t, tag: 'ack', text: `已接收约束，正在按「${msg.slice(0, 18)}${msg.length > 18 ? '…' : ''}」调整推理路径` });
+      state.logs.unshift({
+        time: t,
+        agent: node.name,
+        tool: 'human_steer',
+        type: 'running',
+        text: `人工介入指令已注入：${msg}`
+      });
+      input.value = '';
+      renderBottomPanel();
+      renderInspector();
+      showToast(`已向 ${node.name} 发送实时指令`);
+    }
+
+    function rerunSelectedNode() {
+      const node = getNode(state.selectedId);
+      if (!node) return;
+      node.status = 'running';
+      node.progress = 15;
+      node.rate = 62;
+      node.steps.forEach((s, i) => s.state = i === 0 ? 'active' : 'waiting');
+      node.stream.push({ prefix: formatTime(state.elapsedSec), tag: 'retry', text: '收到重跑请求，正在重新执行该节点上下文...' });
+      state.isStopped = false;
+      state.isPlaying = true;
+      renderAll();
+      showToast(`正在重新运行 ${node.name}`);
+    }
+
+    /* Zoom & Fullscreen */
+    function adjustZoom(delta) {
+      state.zoom = Math.max(0.75, Math.min(1.25, +(state.zoom + delta).toFixed(2)));
+      applyZoom();
+    }
+    function resetZoom() {
+      state.zoom = 1;
+      applyZoom();
+    }
+    /* The stage is designed at 1080x360. It is scaled to fit the viewport width
+       (and the whole screen in fullscreen), then multiplied by the user's zoom.
+       The wrapper takes the scaled size so the canvas never clips or overflows. */
+    const STAGE_W = 1080, STAGE_H = 360;
+    function stageFitScale() {
+      const vp = document.getElementById('dagViewport');
+      const cs = getComputedStyle(vp);
+      const availW = vp.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      if (vp.classList.contains('fullscreen')) {
+        const availH = vp.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - 40;
+        return Math.max(0.5, Math.min(1.7, availW / STAGE_W, availH / STAGE_H));
+      }
+      return Math.max(0.5, Math.min(1, availW / STAGE_W));
+    }
+    function applyZoom() {
+      const s = +(stageFitScale() * state.zoom).toFixed(4);
+      const wrapper = document.getElementById('dagStageWrapper');
+      wrapper.style.width = `${STAGE_W * s}px`;
+      wrapper.style.height = `${STAGE_H * s}px`;
+      document.getElementById('dagStage').style.transform = `scale(${s})`;
+      document.getElementById('zoomReadout').textContent = `${Math.round(state.zoom * 100)}%`;
+    }
+    function toggleFullscreen() {
+      const vp = document.getElementById('dagViewport');
+      vp.classList.toggle('fullscreen');
+      applyZoom();
+    }
+
+    /* Theme Toggle */
+    function toggleTheme() {
+      const html = document.documentElement;
+      const next = html.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+      const icon = document.getElementById('themeIcon');
+      const apply = () => {
+        html.setAttribute('data-theme', next);
+        if (next === 'dark') {
+          icon.innerHTML = `<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/>`;
+        } else {
+          icon.innerHTML = `<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>`;
+        }
+      };
+      if (!document.startViewTransition || REDUCE_MOTION.matches) {
+        apply();
+      } else {
+        // The new theme spreads out from the toggle button
+        const r = document.getElementById('themeToggleBtn').getBoundingClientRect();
+        const x = r.left + r.width / 2;
+        const y = r.top + r.height / 2;
+        const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+        html.classList.add('theme-switching');
+        const vt = document.startViewTransition(apply);
+        vt.ready.then(() => {
+          html.animate(
+            { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+            { duration: 560, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', pseudoElement: '::view-transition-new(root)' }
+          );
+        }).catch(() => {});
+        vt.finished.finally(() => html.classList.remove('theme-switching'));
+      }
+      showToast(next === 'dark' ? '已切换至深色控制台主题' : '已切换至浅色控制台主题');
+    }
+
+    /* Top Nav Switcher */
+    const SECONDARY_COPY = {
+      compare: { title: 'Compare 多模型横向对比', desc: '在同一提示词与测试集上并排评估 Claude Opus、GPT-6.3 Astra、Claude Sonnet 与 Gemini 4 Neon 的代码质量与延迟。' },
+      history: { title: 'History 历史委派档案', desc: '回溯过往多智能体编排记录、完整审计轨迹与产物版本快照。' },
+      stats:   { title: 'Stats 效率与成本分析', desc: '按模型与智能体角色统计 Token 消耗、通过率、并发加速比与平均耗时。' },
+      setup:   { title: 'Setup 模型密钥与运行环境', desc: '管理模型 Provider API 凭据、并发配额与自动验收门禁策略。' }
+    };
+
+    function switchTopNav(key) {
+      document.querySelectorAll('.nav-pill').forEach(p => p.classList.toggle('active', p.dataset.nav === key));
+      syncIndicators();
+      const del = document.getElementById('delegateView');
+      const sec = document.getElementById('secondaryView');
+      if (key === 'delegate') {
+        del.style.display = 'flex';
+        sec.classList.remove('active');
+        setTimeout(renderEdges, 20);
+      } else {
+        del.style.display = 'none';
+        sec.classList.add('active');
+        document.getElementById('secondaryViewTitle').textContent = SECONDARY_COPY[key].title;
+        document.getElementById('secondaryViewDesc').textContent = SECONDARY_COPY[key].desc;
+      }
+    }
+
+    /* Modals: Team Config & New Delegation */
+    function openTeamModal() {
+      const container = document.getElementById('teamConfigRows');
+      container.innerHTML = state.nodes.map(n => {
+        const m = MODEL_CATALOG[n.model] || MODEL_CATALOG['Codex'];
+        const provider = providerOf(n.model);
+        return `
+          <div class="config-row">
+            <div class="config-agent">
+              <span class="executor-mini-emblem ${m.cls}" data-config-emblem="${n.id}" style="width:30px;height:30px;border-radius:8px;">${m.icon}</span>
+              <div class="config-agent-text">
+                <div class="config-agent-name">${n.name}</div>
+                <div class="config-agent-task" title="${n.taskId} · ${n.taskTitle}">${n.taskId} · ${n.taskTitle}</div>
+              </div>
+            </div>
+            <div class="config-pickers">
+              <select class="filter-select config-provider" data-config-provider="${n.id}" aria-label="${n.name} 的工具" onchange="onTeamProviderChange('${n.id}')">
+                ${MODEL_PROVIDERS.map(p => `<option value="${p.id}" ${p.id === provider.id ? 'selected' : ''}>${p.id}</option>`).join('')}
+              </select>
+              <select class="filter-select config-model" data-config-node="${n.id}" aria-label="${n.name} 的 model" onchange="syncTeamRowEmblem('${n.id}')">
+                ${teamModelOptions(provider, n.model)}
+              </select>
+            </div>
+          </div>
+        `;
+      }).join('');
+      document.getElementById('teamModal').classList.add('open');
+    }
+
+    function teamModelOptions(provider, selected) {
+      return provider.models.map(opt => `<option value="${opt}" ${opt === selected ? 'selected' : ''}>${opt}</option>`).join('');
+    }
+
+    // Picking a provider refills the model list with that provider's models
+    function onTeamProviderChange(nodeId) {
+      const providerSel = document.querySelector(`[data-config-provider="${nodeId}"]`);
+      const modelSel = document.querySelector(`[data-config-node="${nodeId}"]`);
+      const provider = MODEL_PROVIDERS.find(p => p.id === providerSel.value);
+      if (!provider || !modelSel) return;
+      modelSel.innerHTML = teamModelOptions(provider, provider.models[0]);
+      syncTeamRowEmblem(nodeId);
+    }
+
+    function syncTeamRowEmblem(nodeId) {
+      const modelSel = document.querySelector(`[data-config-node="${nodeId}"]`);
+      const emblem = document.querySelector(`[data-config-emblem="${nodeId}"]`);
+      const m = MODEL_CATALOG[modelSel.value];
+      if (!m || !emblem) return;
+      emblem.className = `executor-mini-emblem ${m.cls}`;
+      emblem.innerHTML = m.icon;
+    }
+
+    function applyTeamConfig() {
+      document.querySelectorAll('[data-config-node]').forEach(sel => {
+        const node = getNode(sel.dataset.configNode);
+        if (node) node.model = sel.value;
+      });
+      closeModals();
+      renderAll();
+      showToast('团队模型配置已更新并同步到拓扑画布');
+    }
+
+    function openDelegateModal() {
+      document.getElementById('newMissionName').value = state.missionTitle;
+      document.getElementById('delegateModal').classList.add('open');
+    }
+
+    function fillTemplate(title, prompt) {
+      document.getElementById('newMissionName').value = title;
+      document.getElementById('newMissionPrompt').value = prompt;
+    }
+
+    function launchNewDelegation() {
+      const title = document.getElementById('newMissionName').value.trim() || '新建多智能体委派任务';
+      state = createInitialState();
+      state.missionTitle = title;
+      state.elapsedSec = 12;
+      // Start fresh from Stage 1 finishing -> Stage 2 running
+      state.nodes[1].status = 'running';
+      state.nodes[1].progress = 34;
+      state.nodes[1].durationSec = 10;
+      state.nodes[1].summary = '正在并行梳理核心接口与依赖边界，已完成 34%';
+      state.nodes[2].progress = 26;
+      state.nodes[2].durationSec = 9;
+      state.nodes[3].progress = 18;
+      state.nodes[3].durationSec = 8;
+      state.logs.unshift({
+        time: '00:12',
+        agent: '编排引擎',
+        tool: 'launch',
+        type: 'running',
+        text: `已启动新委派任务《${title}》，3 路执行者开始并行分析`
+      });
+      closeModals();
+      renderAll();
+      showToast(`已启动新委派：${title}`);
+    }
+
+    function closeModals() {
+      document.querySelectorAll('.overlay-backdrop').forEach(m => m.classList.remove('open'));
+    }
+
+    /* ========================================================================
+       LIVE SIMULATION ENGINE (Gentle, realistic progress progression)
+       ======================================================================== */
+    function tickSimulation() {
+      if (!state.isPlaying || state.isStopped) return;
+      const allDone = state.nodes.every(n => n.status === 'done');
+      if (allDone) return;
+
+      state.elapsedSec += 1;
+      let changed = false;
+
+      // Advance running nodes
+      state.nodes.forEach(n => {
+        if (n.status === 'running') {
+          n.durationSec += 1;
+          // Advance progress every 3 seconds for calm readability
+          if (state.elapsedSec % 3 === 0) {
+            const step = n.id === 'exec-02' ? 2 : n.id === 'exec-03' ? 3 : 6;
+            n.progress = Math.min(100, n.progress + step);
+            n.tokens = +(n.tokens + 0.3).toFixed(1);
+            n.rate = 52 + Math.floor(Math.random() * 22);
+
+            // Sync artifact copy
+            if (n.id === 'exec-02') {
+              n.summary = n.progress < 100
+                ? `正在分析计费表的跨库外键与事务锁依赖，已完成 ${n.progress}%`
+                : '已完成 14 张计费关联表依赖分析与双写解耦方案';
+              state.artifacts[1].size = n.progress < 100 ? `生成中 (${n.progress}%)` : '42.6 KB';
+              if (n.progress === 100) { state.artifacts[1].status = '已生成'; state.artifacts[1].ready = true; }
+            }
+            if (n.id === 'exec-03') {
+              n.summary = n.progress < 100
+                ? `正在进行下游 SDK 与 Webhook 协议兼容性评估，已完成 ${n.progress}%`
+                : '已完成接口兼容性评估，输出 Adapter 兼容层与灰度切换清单';
+              state.artifacts[2].size = n.progress < 100 ? `生成中 (${n.progress}%)` : '24.1 KB';
+              if (n.progress === 100) { state.artifacts[2].status = '已生成'; state.artifacts[2].ready = true; }
+            }
+
+            // Update step checklist states
+            const activeIdx = Math.min(n.steps.length - 1, Math.floor((n.progress / 100) * n.steps.length));
+            n.steps.forEach((s, i) => {
+              s.state = n.progress >= 100 ? 'done' : i < activeIdx ? 'done' : i === activeIdx ? 'active' : 'waiting';
+            });
+
+            if (n.progress >= 100) {
+              n.status = 'done';
+              n.rate = 0;
+              const t = formatTime(state.elapsedSec);
+              n.stream.push({ prefix: t, ok: true, text: `${n.taskTitle}已完成并通过自检` });
+              state.logs.unshift({ time: t, agent: n.name, tool: 'stage_done', type: 'done', text: `${n.taskId} ${n.taskTitle} 已通过，耗时 ${formatTime(n.durationSec)}` });
+            }
+            changed = true;
+          }
+        }
+      });
+
+      // Trigger downstream nodes when all upstream dependencies are done
+      const execsDone = ['exec-01', 'exec-02', 'exec-03'].every(id => getNode(id).status === 'done');
+      const reviewer = getNode('reviewer');
+      if (execsDone && reviewer.status === 'waiting') {
+        reviewer.status = 'running';
+        reviewer.progress = 14;
+        reviewer.rate = 68;
+        reviewer.steps[0].state = 'active';
+        reviewer.summary = '正在交叉核验 3 路执行结果并编排 5 步零停机迁移方案...';
+        const t = formatTime(state.elapsedSec);
+        reviewer.stream.push({ prefix: t, tag: 'verify', text: '3 路执行产物已齐备，开始交叉一致性校验...' });
+        state.logs.unshift({ time: t, agent: '结果验收', tool: 'cross_check', type: 'running', text: '全部并行执行者已通过，自动启动结果验收与迁移步骤设计' });
+        changed = true;
+      }
+
+      const synth = getNode('synthesizer');
+      if (reviewer.status === 'done' && synth.status === 'waiting') {
+        synth.status = 'running';
+        synth.progress = 18;
+        synth.rate = 76;
+        synth.steps[0].state = 'active';
+        synth.summary = '正在汇总最终架构决策报告与里程碑排期...';
+        const t = formatTime(state.elapsedSec);
+        synth.stream.push({ prefix: t, tag: 'synth', text: '正在生成《Billing 重构 RFC 终稿》与风险缓释矩阵...' });
+        state.logs.unshift({ time: t, agent: '最终汇总', tool: 'build_rfc', type: 'running', text: '验收已通过，开始汇总最终架构评审报告' });
+        changed = true;
+      }
+
+      if (synth.status === 'done' && !state.artifacts[3].ready) {
+        state.artifacts[3].ready = true;
+        state.artifacts[3].status = '已生成';
+        state.artifacts[3].size = '36.8 KB';
+        showToast('全部 6 个智能体已完成编排与验收！');
+        changed = true;
+      }
+
+      if (changed) {
+        renderAll();
+      } else {
+        document.getElementById('elapsedTimer').textContent = formatTime(state.elapsedSec);
+        state.nodes.forEach(n => {
+          if (n.status === 'running') {
+            const cell = document.querySelector(`[data-row-duration="${n.id}"]`);
+            if (cell) cell.textContent = formatTime(n.durationSec);
+          }
+        });
+        const sel = getNode(state.selectedId);
+        if (sel && sel.status === 'running') {
+          document.getElementById('inspDuration').textContent = formatTime(sel.durationSec);
+        }
+      }
+    }
+
+    // Keyboard shortcuts & click-away dismissal
+    document.addEventListener('click', () => {
+      const dd = document.getElementById('statusDropdown');
+      if (dd) dd.classList.remove('open');
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        closeModals();
+        const dd = document.getElementById('statusDropdown');
+        if (dd) dd.classList.remove('open');
+        const vp = document.getElementById('dagViewport');
+        if (vp.classList.contains('fullscreen')) {
+          vp.classList.remove('fullscreen');
+          applyZoom();
+        }
+      }
+      // Agent nodes are focusable: let Enter / Space open them like a click
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('agent-node')) {
+        e.preventDefault();
+        selectNode(e.target.dataset.nodeId, true);
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      applyZoom();
+      renderEdges();
+      syncIndicators();
+    });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(syncIndicators);
+
+    // Boot
+    applyZoom();
+    renderAll();
+    simTimer = setInterval(tickSimulation, 1000);
+  </script>
+</body>
+</html>
