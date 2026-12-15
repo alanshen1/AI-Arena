@@ -211,6 +211,18 @@ class TempFolders(CoreCase):
         self.assertFalse(os.path.exists(seen[0]), "the temp folder was left behind")
         self.assertFalse(arena.MODELS_LOCK.locked())
 
+    def test_codex_models_come_from_the_account_list(self):
+        f = self.tmp / "codex_models.json"
+        f.write_text(json.dumps({"models": [
+            {"slug": "gpt-6.2-astra", "display_name": "GPT-6.2-Astra", "visibility": "list"},
+            {"slug": "gpt-reserve", "display_name": "GPT-Reserve", "visibility": "hide"},
+            {"slug": "gpt-6-luna", "visibility": "list"}]}), encoding="utf-8")
+        self.assertEqual(arena.read_models_file(f), [{"id": "gpt-6.2-astra", "label": "GPT-6.2-Astra"},
+                                                     {"id": "gpt-6-luna", "label": "gpt-6-luna"}])
+        self.assertEqual(arena.read_models_file(self.tmp / "missing.json"), [])
+        f.write_text("not json", encoding="utf-8")
+        self.assertEqual(arena.read_models_file(f), [])
+
     def test_model_list_temp_folder_is_removed_when_the_command_fails(self):
         seen = []
 

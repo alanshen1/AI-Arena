@@ -105,7 +105,7 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="gpt-6.2-sol")
+    parser.add_argument("--model", default="gpt-6.3-astra")
     parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh"), default="medium")
     parser.add_argument("--lang", default="en")
     parser.add_argument("--instructions", default="")

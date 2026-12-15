@@ -81,6 +81,7 @@
   "lane.effDefault": "Effort default",
   "lane.customPrompt": "Enter a model ID for {0} (passed to its CLI as the model option)",
   "st.queued": "Queued",
+  "st.waiting": "Waiting",
   "st.run": "Generating",
   "st.ok": "Done",
   "st.err": "Error {0}",
@@ -334,6 +335,8 @@
   "antigravity_desktop_sync_failed": "[{app}] Failed to sync to desktop app: {msg}\n",
   "antigravity_desktop_conflict": "The desktop copy of this conversation has changed since the last sync, so it was not overwritten.",
   "title_note": "[title] {title}\n",
+  "codex_wait_note": "[waiting] Codex started this turn but has had no new output for {sec}s. About {remaining}s remain before the time limit. You can stop at any time.\n",
+  "codex_total_timeout": "[timeout] Codex reached the time limit for this attempt ({sec}s) and was stopped.\n",
   "idle_timeout_note": "[timeout] No output for {sec}s; treated as unresponsive/disconnected and stopped.\n",
   "health_not_logged_in": "Not signed in or session expired",
   "health_expired": "Sign-in expired; sign in again",
@@ -353,7 +356,7 @@
   },
   "openai": {
    "hint": "",
-   "default_label": "Default (GPT-6.2 Sol)"
+   "default_label": "Default (GPT-6.3 Astra)"
   },
   "antigravity": {
    "hint": "Sign in with your Google account, then type /quit",
