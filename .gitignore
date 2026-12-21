@@ -3,8 +3,18 @@ arena.db
 arena.db-*
 arena.log
 arena_config.json
-__pycache__/
-.DS_Store
-_to_delete/
+arena_config.backup*.json
 attachments/
+backups/
 models_cache.json
+results/
+Delegate.app/
+
+# Python, test and OS caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+*.webloc
+.claude/
+_to_delete/

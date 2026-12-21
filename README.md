@@ -2,13 +2,17 @@
 
 Send one question to **Claude Code**, **Codex** and **Antigravity CLI** at the same time and read their answers side by side. Rate them, follow up, let **Grok** (or another model you choose) score them anonymously, and build up your own statistics on which model does best at what.
 
-AI Arena runs locally as a single Python file with no dependencies beyond the standard library. The interface is available in English, Chinese and Japanese.
+For multi-step goals that benefit from a coordinated team rather than a single side-by-side comparison, this repository also includes **[AI Arena Delegate](#ai-arena-delegate)** (`delegate/`): an independent local multi-agent orchestration service with OS-sandboxed CLI execution, explicit plan approval and hard call budgets.
+
+Both services run locally on Python's standard library and SQLite with no third-party runtime dependencies. The AI Arena comparison interface is available in English, Chinese and Japanese.
 
 ![Comparing three answers side by side](docs/compare.png)
 
 ## Features
 
 - **Side-by-side streaming**: answers stream into three columns, each showing the model actually used, elapsed time and status. Switch between formatted Markdown and raw text.
+- **Studio and Classic interfaces**: open `http://127.0.0.1:8765/?ui=studio` (the default when launched from `AI Arena.app`) for the Studio workspace with dark/light themes, provider badges, selection summary and comfortable/compact density toggle, or `http://127.0.0.1:8765/` for the Classic view.
+- **Remaining subscription quota**: the top bar reads remaining 5-hour and weekly subscription limits from Claude Code (`claude -p /usage`), Codex (`codex app-server`) and Antigravity (`agy usage --json`), showing each tool's tightest window at a glance. Hover for the full breakdown and reset times, or click to refresh.
 - **Chat mode** (on by default): all three tools are coding agents whose built-in instructions favor short answers. Chat mode adds the same instruction to every tool, asking it to answer like a general-purpose assistant with a complete, structured answer; for advice or a plan, it asks for a recommendation and an example you can follow. Every tool gets identical instructions, so the comparison stays fair. Your question is stored as typed, and follow-ups keep the setting.
 - **Attachments**: click the paperclip, drag files onto the question box, or paste them, to attach Word, Excel, PowerPoint, PDF, CSV, text or image files (up to 50 MB each), on the first question or a follow-up. AI Arena extracts the text and sends the same content to every tool, so the comparison stays fair. It also gives each tool the path of the original file so it can open images, charts or layout itself. Attachments show on each round and open with a click; **Rerun** reuses them, and Grok sees the same text when scoring. See [Attachments](#attachments).
 - **Model and effort per tool**: pick a model and an effort level for each tool. Your choices are remembered. Antigravity's list is read from `agy models` at startup, so it shows the models your Google plan includes (for example Gemini 4 Neon), and the last list is cached in `models_cache.json`.
@@ -22,7 +26,7 @@ AI Arena runs locally as a single Python file with no dependencies beyond the st
 - **Your ratings and stats**: give 1–5 stars, notes, and a best or tie for each round. The Stats page summarizes average score, win rate, time and length by tool, or by tool, model and effort, plus Grok's scores and how often your pick matches Grok's.
 - **History**: search (including follow-ups), filter by tag, reopen or rerun.
 - **Setup page**: checks whether each CLI is installed and signed in (Connected, Not signed in, Disconnected or Timed out), installs missing ones into `~/.ai-arena` with one click (no admin rights needed), and opens Terminal for the one-time sign-in. It also holds the settings: the **Scoring model**, whether the OpenAI column is shown, and whether new conversations are added to Claude Desktop, Codex App and Antigravity App.
-- **macOS app**: double-click to start; it quits by itself after 15 idle minutes. Light and dark mode follow your system.
+- **macOS app**: double-click to start; it opens the Studio interface and quits by itself after 15 idle minutes.
 - **English, Chinese and Japanese**: switch languages from the top-right corner. Everything follows the selected language: the interface, error messages and process logs, the instructions sent to the models, Grok's scoring prompt and comments, and the built-in prompts. All text lives in `locales/*.json`, so you can fix wording or add a language without touching the code. See [Languages](#languages).
 
 ![Follow-up questions continue each tool's own session](docs/follow-up.png)
@@ -34,7 +38,7 @@ You need Python 3.8 or later. The app launcher is for macOS; the web interface a
 ```bash
 git clone https://github.com/alanshen1/AI-Arena.git
 cd AI-Arena
-python3 arena.py          # opens http://127.0.0.1:8765
+python3 arena.py          # opens http://127.0.0.1:8765 (append ?ui=studio for Studio)
 ```
 
 Or double-click `macos/AI Arena.app`. If macOS says the app cannot be opened the first time, right-click it and choose **Open**.
@@ -52,7 +56,55 @@ On first use, go to the **Setup** page. For each missing tool, click **Install**
 
 ## Updating
 
-Pull the latest code (or replace `arena.py`, `arena.html`, `arena_openai.py` and the whole `locales` folder), then click **Quit** in the top-right corner and start AI Arena again. Reloading the page is not enough: it loads the new page but keeps the old background service running. Your config and database are migrated automatically on the next start.
+Pull the latest code (or replace `arena.py`, `arena.html`, `arena_openai.py`, `delegate/` and the whole `locales` folder), then click **Quit** in the top-right corner and start AI Arena again. Reloading the page is not enough: it loads the new page but keeps the old background service running. Your config and database are migrated automatically on the next start.
+
+## AI Arena Delegate
+
+`delegate/` is an independent local multi-agent orchestration service (`127.0.0.1:8766` by default) designed around strict execution governance: models only propose plans and produce task outputs, while the Delegate engine owns dispatch, capability boundaries, state transitions and hard call budgets. It never imports `arena.py` and keeps its own data root (`~/Library/Application Support/AI Arena Delegate` by default) and SQLite database (`delegate.db`).
+
+### Architecture and safety model
+
+- **Four roles and team presets**: configure an **Orchestrator** (turns a goal into a validated DAG plan), up to eight **Subagent** slots (execute tasks), a **Coordinator**, and a **Synthesizer** (combines verified upstream task outputs and evidence into the final report). Built-in presets cover mixed teams (Claude planning + mixed or Codex execution) and single-provider teams.
+- **Orchestration patterns**: choose **Auto**, **Pipeline**, **Parallel**, **Routing**, **Group Chat**, or **Blackboard** in P1 (with **Supervisor**, **Handoff**, and **Magentic** defined in the policy layer for P2 review/coordination). Pattern selection enforces structural DAG checks without widening any tool's permissions.
+- **Protected login confirmation**: the web console uses in-memory `Authorization: Bearer` tokens only (never cookies) under a strict `Content-Security-Policy`. Opening the console generates a one-time 6-digit login code that must be approved locally over the data root's Unix domain socket (`control.sock`) via `Delegate.app` or `delegate_launcher`.
+- **Offline capability admission (`delegate_admission.py`)**: no CLI tool or model can run tasks until it passes real boundary checks on the local machine—verifying `sandbox-exec` confinement (blocking user files, writes outside the call directory, pasteboard access, and loopback control ports), `text_only` or per-call `read_files` isolation, concurrent directory isolation, and credential cleanup.
+- **Two-phase preflight, plan approval and hard call budget**: preflight freezes an immutable material snapshot (tracking git files while excluding untracked files, suspected secrets, binaries and files over 1 MiB) and reserves an integer `call_limit`. No task runs until you approve the exact plan digest. Every subprocess is started through `delegate_launchpad.py`, which holds execution on a single release byte until the call's budget reservation is durably committed to SQLite.
+- **Live SSE console and recovery**: state changes commit atomically with monotonic sequence numbers (`boot:seq`) streamed over Server-Sent Events, supporting pause/interrupt, early synthesis from partial results, task retry, role rebinding, budget increases, execution trace inspection and crash reconciliation. *(Note: the Delegate web console UI is currently in Chinese.)*
+
+### Running Delegate
+
+Start the loopback service from the repository root:
+
+```bash
+python3 -m delegate.delegate_server            # listens on http://127.0.0.1:8766
+```
+
+Open `http://127.0.0.1:8766` in your browser, then confirm the 6-digit login code from another Terminal tab:
+
+```bash
+python3 -m delegate.delegate_launcher pending
+python3 -m delegate.delegate_launcher approve <6-digit-code>
+```
+
+On macOS, you can also build the native menu-bar launcher (`Delegate.app`), which starts the service, opens the browser, and shows a native confirmation dialog whenever a login is requested:
+
+```bash
+./delegate/assets/macapp/build.sh              # compiles Delegate.app next to delegate/
+open Delegate.app
+```
+
+Before creating your first delegation, admit the CLI tools and models you want to use:
+
+1. If Claude Code needs an OAuth token stored in the Delegate data root (`mode 0600`), run:
+   ```bash
+   python3 -m delegate.delegate_launcher store-token claude
+   ```
+2. Open **Settings → Tool Verification** in the Delegate console to copy the exact `delegate_admission` commands for your data root, stop the Delegate service, run the commands in Terminal (each runs a few real calls to verify sandbox and tool boundaries), and start Delegate again:
+   ```bash
+   python3 -m delegate.delegate_admission \
+     --data-root "$HOME/Library/Application Support/AI Arena Delegate" \
+     --tool codex --models default --access read_files
+   ```
 
 ## Attachments
 
@@ -83,7 +135,7 @@ Claude Code, Codex and Antigravity keep their own history of every Arena round, 
 - **Open new conversations in Codex App** (Setup page, macOS, off by default): after the first successful answer of each Codex session, Arena opens `codex://threads/<id>` once in the background, so the thread shows in the Codex App. Codex receives chat-mode instructions through `-c developer_instructions`, so the thread shows only your question.
 - **Sync conversations to Antigravity App** (Setup page, off by default): after each successful round, Arena copies Antigravity's conversation from the CLI's store into the desktop app's store (`~/.gemini/antigravity`) and files it under the project for the folder the round ran in, so the full Q&A can be viewed and continued there. If you continued the conversation in the desktop app, Arena leaves the desktop copy alone instead of overwriting it.
 - **Copy resume command** copies the command, including `cd` into the right folder, for use anywhere.
-- Every thread runs in one folder: the working folder you set, or the workspace folder `~/AI Arena` (change it with `workspace` in `arena_config.json`). Follow-ups always use the folder the thread started in, so each tool can find its session. In Claude Desktop you can also type `/resume` to pick any Arena session from the CLI list.
+- Every thread runs in one folder: the working folder you set, or the workspace folder `~/AI Arena` (change it with `workspace` in `arena_config.json`, shown directly in the working folder input). Follow-ups always use the folder the thread started in, so each tool can find its session. In Claude Desktop you can also type `/resume` to pick any Arena session from the CLI list.
 - What you do outside Arena does not come back to Arena's history. Don't continue a session in another app while Arena is still running a follow-up on it.
 
 ## Prompt library
@@ -106,7 +158,7 @@ Requests are sent with `store: false`. Attachments are sent as extracted text on
 
 ## Languages
 
-All text is stored in `locales/<code>.json`. `arena.py`, `arena.html` and `arena_openai.py` contain only English and code. Each file has these sections:
+All text for the comparison app is stored in `locales/<code>.json`. `arena.py`, `arena.html` and `arena_openai.py` contain only English and code. Each file has these sections:
 
 | Section | Used for |
 |---|---|
@@ -127,21 +179,25 @@ To add a language, copy `en.json` to `<code>.json` (for example `ko.json`), tran
 
 | File | Purpose |
 |---|---|
-| `arena.py` | Backend (HTTP, SSE streaming, SQLite) with a built-in copy of the web page |
-| `arena.html` | Web interface; used instead of the built-in copy when it sits next to `arena.py`, so you can edit it separately |
+| `arena.py` | Comparison backend (HTTP, SSE streaming, subscription quota readers, SQLite) with a built-in copy of the web page |
+| `arena.html` | Comparison web interface; used instead of the built-in copy when it sits next to `arena.py`, so you can edit it separately |
 | `arena_openai.py` | Helper that sends one request to the OpenAI Responses API (used only by the optional OpenAI column) |
-| `locales/` | All text in each language: `zh.json`, `en.json`, `ja.json`. Required; keep it next to `arena.py` |
-| `macos/AI Arena.app` | macOS launcher |
-| `tests/` | Local tests with no network or model calls: `python3 -m unittest discover -s tests` |
+| `locales/` | All comparison interface text in each language: `zh.json`, `en.json`, `ja.json`. Required; keep it next to `arena.py` |
+| `macos/AI Arena.app` | macOS launcher for AI Arena (`?ui=studio`) |
+| `tests/` | Hermetic unit tests for AI Arena (no network or model calls): `python3 -m unittest discover -s tests` |
+| `delegate/` | AI Arena Delegate multi-agent orchestration package: loopback HTTP/SSE server (`delegate_server.py`), execution and budget engine (`arena_delegate.py`), policy and DAG validator (`delegate_policy.py`), sandboxed CLI adapters (`delegate_adapters.py`), offline capability admission (`delegate_admission.py`), SQLite schema (`delegate/schema/`), static console (`delegate/static/`), and native macOS launcher source (`delegate/assets/macapp/`) |
+| `delegate/tests/` | Hermetic test suite for Delegate using a scripted fake CLI (no real model calls): `python3 -m pytest delegate/tests -q` |
 
 Created on first run and excluded by `.gitignore`:
 
-- `arena_config.json`: commands, model lists and effort options for each tool. Edit it or add new tools.
+- `arena_config.json`: commands, model lists, timeouts and effort options for each tool. Edit it or add new tools.
 - `arena.db`: history, ratings, scores and your prompt library (SQLite).
 - `arena.log`: launcher log.
 - `attachments/`: files you attached, one folder per round.
-- `models_cache.json`: the last model list read from `agy models`.
-- `~/AI Arena/`: the workspace folder the tools run in (outside the repository).
+- `models_cache.json`: the last model list read from `agy models` (also read by Delegate's team configuration drawer when present).
+- `Delegate.app/`: built locally on macOS by `./delegate/assets/macapp/build.sh`.
+- `~/AI Arena/`: the default workspace folder the comparison tools run in (outside the repository).
+- `~/Library/Application Support/AI Arena Delegate/`: default data root for Delegate (`delegate.db`, `control.sock`, admission records and run artifacts).
 
 ## Configuration
 
@@ -163,6 +219,7 @@ Created on first run and excluded by `.gitignore`:
 | `model_flag` / `models` | Option used to pass the model, and the models offered in the picker |
 | `effort_args` / `efforts` | Arguments used to pass effort (`{effort}` is replaced), and the levels offered |
 | `resume_args` / `resume_pos` | Arguments used to continue a session for follow-ups (`{session}` is replaced) |
+| `timeout` (top level or per tool) | Maximum total seconds for one run; default `600` globally, overridden per tool when set (Codex defaults to `1800` for tool-assisted runs) |
 | `idle_timeout` (top level) | Seconds of complete silence (no output at all) after which a running tool is stopped as unresponsive; default 180. Raise it if long reasoning runs get stopped |
 | `workspace` (top level) | Folder the tools run in when no working folder is set; default `~/AI Arena` |
 | `continue_app`, `continue_desktop`, `continue_url`, `continue_terminal` | How the arrow button continues a session: the app's name, CLI arguments that open the desktop app, a deep link, and CLI arguments for Terminal. `{session}` is replaced with the session ID |
@@ -197,12 +254,12 @@ Created on first run and excluded by `.gitignore`:
 
 ## Privacy and safety
 
-- The server listens on `127.0.0.1` only. Each start creates a random token, and the Host header is checked, so other web pages cannot call your local CLIs.
-- Model output is sanitized with DOMPurify before it is rendered.
+- Both servers listen on `127.0.0.1` only. AI Arena creates a random token per start and checks the `Host` header; Delegate enforces strict `Host` and `Origin` checks, local out-of-band login approval over a mode-`0700` Unix socket, and OS-level `sandbox-exec` confinement for every model call.
+- Model output in AI Arena is sanitized with DOMPurify before rendering; Delegate's console builds DOM nodes directly without `innerHTML` under a strict `Content-Security-Policy` (`script-src 'self'; style-src 'self'`).
 - Scoring hides which model wrote each answer, but an answer that names itself (for example, "As Claude…") can still give it away.
 - The OpenAI API key is read only from the environment, passed only to the OpenAI request process, and never stored. Claude, Codex and Antigravity do not see it.
 - Attachments stay on your computer, but their content is sent to every selected tool (and to the scoring model). Don't attach anything you would not paste into those services.
-- If you set a working folder, the CLIs may change files in it. When comparing coding tasks, point it at a copy.
+- If you set a working folder in AI Arena, the CLIs may change files in it. When comparing coding tasks, point it at a copy. In Delegate's `read_files` mode, tasks read an isolated read-only snapshot rather than your source directory.
 
 ## Screenshots
 
@@ -216,4 +273,4 @@ Grok's disagreements and agreement: each point where the answers differ, what ea
 
 ## Third-party code
 
-The web page embeds [marked](https://github.com/markedjs/marked) (MIT) and [DOMPurify](https://github.com/cure53/DOMPurify) (Apache-2.0 / MPL-2.0), so formatting works offline.
+`arena.html` embeds [marked](https://github.com/markedjs/marked) (MIT) and [DOMPurify](https://github.com/cure53/DOMPurify) (Apache-2.0 / MPL-2.0), so formatting works offline.
