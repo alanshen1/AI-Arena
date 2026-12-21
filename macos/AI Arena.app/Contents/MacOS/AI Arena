@@ -1,7 +1,7 @@
 #!/bin/bash
 # AI Arena launcher: if the server is already running, just open the browser;
 # otherwise start arena.py in the background, then open it.
-PORT="${ARENA_PORT:-8765}"; URL="http://127.0.0.1:$PORT/"
+PORT="${ARENA_PORT:-8765}"; URL="http://127.0.0.1:$PORT/?ui=studio"
 
 # Messages come from locales/<language>.json ("launcher" section), following the first preferred macOS language.
 # They are read with plutil (built into macOS) so they work even when Python is missing; English is the fallback.

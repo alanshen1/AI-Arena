@@ -60,3 +60,20 @@ printf '%s\\n' 'WARNING: This thread is configured to ask a human for approval.'
         self.assertEqual((row["status"], row["output"]), ("timeout", "checking"))
         self.assertEqual(row["log"].count("[waiting]"), 1)
         self.assertIn("[timeout]", row["log"])
+
+
+class CodexTimeout(CoreCase):
+    def test_only_codex_gets_the_longer_deadline(self):
+        tools = ["claude", "codex", "antigravity"]
+        cfg = arena.load_cfg()
+        self.assertEqual(cfg["tools"]["codex"]["timeout"], 1800)
+        with mock.patch.object(arena, "load_cfg", return_value=cfg), \
+             mock.patch.dict(arena.RUNS, {}, clear=True), \
+             mock.patch.object(arena.threading, "Thread") as threads:
+            arena.start_run("question", tools, str(self.folder), "", efforts={"codex": "xhigh"})
+            args = {call.kwargs["args"][1]: call.kwargs["args"] for call in threads.call_args_list}
+            self.assertEqual({tool: a[5] for tool, a in args.items()},
+                             {"claude": 600, "codex": 1800, "antigravity": 600})
+            self.assertEqual(args["codex"][7], "xhigh")
+            self.assertTrue(all(call.kwargs["kwargs"]["idle_timeout"] == 180
+                                for call in threads.call_args_list))
