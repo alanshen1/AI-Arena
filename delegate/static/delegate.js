@@ -230,7 +230,7 @@
     }
     clearTimeout(expiryTimer); sessionEnds = 0;
     stopPolling(); clearDetail(); current = null; clearTimeout(settingsTimer);
-    ['team', 'ask', 'rebind'].forEach(function (id) { if ($(id).open) $(id).close(); });
+    ['team', 'ask', 'rebind', 'library', 'atlas', 'paths'].forEach(function (id) { if ($(id).open) $(id).close(); });
     show('login');
     $('login-retry').hidden = true;
     $('login-hint').textContent = resumeTo ? '登录已到期，请重新确认。确认后回到刚才的委派。' :
@@ -286,11 +286,6 @@
   // ---- list
   document.querySelectorAll('.brand-art').forEach(function (img) {
     img.src = document.querySelector('link[rel=icon]').href;
-  });
-  $('theme').addEventListener('click', function () {
-    var day = document.documentElement.classList.toggle('day');
-    this.title = day ? '切换到深色' : '切换到浅色';
-    this.setAttribute('aria-label', this.title);
   });
   function expand(active) {
     $('studio').classList.toggle('expanded',active);
@@ -388,7 +383,7 @@
   function updateTeam(config) {
     watchReadmission(config);
     var btn = $('btn-new');
-    $('test-banner').hidden = !caps.test_mode;
+    $('test-banner').hidden = $('test-label').hidden = !caps.test_mode;
     btn.disabled = !caps.can_create;
     btn.setAttribute('aria-disabled', String(btn.disabled));
     btn.title = caps.can_create ? '' : readmitText() || '当前团队有工具未通过验证，暂不能新建委派';
@@ -417,6 +412,10 @@
     if (allowedModes.indexOf(prevMode) >= 0) modeSel.value = prevMode;
     else if (allowedModes.length) modeSel.value = allowedModes[0];
     renderReadModeHint();
+    if (!$('new').hidden) {
+      if (previous !== select.value || prevMode !== modeSel.value) invalidatePre();
+      renderDraftMap();
+    }
     $('f-scarce-box').hidden = !config.verification.some(function (v) { return v.reason === 'scarce'; });
     if (view !== 'console') return;
     var tools = uniq(caps.unmet.map(function (u) { return toolName(u.tool); }));
@@ -970,11 +969,8 @@
     $('f-group-hint').className = bad ? 'hint pre-warn' : 'hint';
   }
   function renderDraftMap() {
-    var pattern = $('f-pattern').value;
     syncGroupChatFields();
-    $('draft-graph').hidden = !patternNotes[pattern] || !mapRoles.length || $('f-pattern').selectedOptions[0].disabled;
-    explain($('draft-summary'),pattern);
-    if (!$('draft-graph').hidden) drawPattern($('draft-map'),pattern,true);
+    DelegateComposer.refresh();
   }
   $('map-pattern').addEventListener('change',function () {
     $('f-pattern').value = this.value;
@@ -1256,13 +1252,18 @@
     tip.style.top = (below ? r.bottom + 12 : r.top - h - 12) + 'px';
     tip.style.setProperty('--tip-x', Math.max(14, Math.min(x - left, w - 14)) + 'px');
   }
-  function invalidatePre() { hideTip(); pre = null; $('pre').hidden = true; }
+  var preRevision = 0;
+  function invalidatePre() { preRevision++; hideTip(); pre = null; $('pre').hidden = true; }
   function preflight() {
     $('new-error').textContent = ''; invalidatePre();
-    var submitted = formBody();
+    var submitted = formBody(), revision = preRevision;
     api('POST', '/api/delegate/preflight', submitted).then(function (res) {
-      if ($('new').hidden || submitted.pattern !== $('f-pattern').value) return;
-      if (res.status !== 200) { $('new-error').textContent = message(res); return; }
+      if (revision !== preRevision || $('new').hidden || submitted.pattern !== $('f-pattern').value) return;
+      if (res.status !== 200) {
+        $('new-error').textContent = message(res);
+        $('new-error').scrollIntoView({block: 'nearest'});
+        return;
+      }
       pre = res.data;
       var box = $('pre-body'); box.textContent = '';
       var dl = el('dl'); dl.className = 'kv';
@@ -1297,7 +1298,8 @@
       box.appendChild(dl);
       $('btn-create').disabled = pre.unmet.length > 0;
       $('pre').hidden = false;
-    }, function () { $('new-error').textContent = '无法连接本机服务，预检失败。'; });
+      DelegateComposer.preflightReady(submitted.cwd);
+    }, function () { if (revision === preRevision) $('new-error').textContent = '无法连接本机服务，预检失败。'; });
   }
   function create() {
     if (!pre || creating) return;
@@ -1970,6 +1972,7 @@
       var p = at[t.id], state = t.draft ? '待批准' : (t.status === 'done' && VERDICT[t.verdict]) || TASK[t.status] || t.status;
       var g = svgEl('g', { class: 'node ' + (t.draft ? 'draft' : t.status) + (depsChosen[d.id] === t.id ? ' on' : ''), tabindex: '0', role: 'button',
                            'aria-label': t.id + ' ' + state });
+      g.appendChild(svgEl('title', {}, [t.title, t.slot_label || t.slot_id, state, t.brief].filter(Boolean).join(' · ')));
       g.appendChild(svgEl('rect', { x: p.x, y: p.y, width: W, height: H }));
       var title = (t.title || ''); if (title.length > 14) title = title.slice(0, 13) + '…';
       g.appendChild(svgEl('text', { x: p.x + 10, y: p.y + 19 }, t.id + ' ' + title));
@@ -2274,7 +2277,7 @@
   $('btn-team').addEventListener('click', openTeam);
   $('s-team').addEventListener('click', openTeam);
   ['team-close', 'team-cancel'].forEach(function (id) { $(id).addEventListener('click', function () { $('team').close(); }); });
-  $('btn-new').addEventListener('click', function () { $('new-error').textContent = ''; invalidatePre(); show('new'); renderDraftMap(); $('f-goal').focus(); });
+  $('btn-new').addEventListener('click', function () { $('new-error').textContent = ''; invalidatePre(); show('new'); renderDraftMap(); $('f-goal').focus({preventScroll:true}); });
   $('new-close').addEventListener('click', listView);
   ['f-goal', 'f-criteria', 'f-cwd', 'f-pattern', 'f-read-mode', 'f-limit', 'f-scarce', 'f-participants', 'f-rounds', 'f-repair', 'f-questions'].forEach(function (id) { $(id).addEventListener('input', invalidatePre); });
   ['f-participants', 'f-rounds'].forEach(function (id) { $(id).addEventListener('input', syncGroupChatFields); });
@@ -2498,6 +2501,7 @@
     api('POST', '/api/delegate/' + id + '/clone', {}).then(function (res) {
       if (id !== current) return;
       if (res.status !== 200) { $('d-error').textContent = message(res); return; }
+      DelegateComposer.beforeClone();
       stopPolling(); clearDetail(); current = null; invalidatePre(); show('new');
       $('f-goal').value = res.data.goal; $('f-criteria').value = res.data.success_criteria || '';
       $('f-cwd').value = res.data.cwd;

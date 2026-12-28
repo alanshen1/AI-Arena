@@ -39,6 +39,9 @@ from . import delegate_docs as docs
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 STATIC_FILES = {
+    "composer.css": "text/css; charset=utf-8",
+    "composer.js": "text/javascript; charset=utf-8",
+    "composer.svg": "image/svg+xml",
     "delegate.css": "text/css; charset=utf-8",
     "history.js": "text/javascript; charset=utf-8",
     "delegate.js": "text/javascript; charset=utf-8",
