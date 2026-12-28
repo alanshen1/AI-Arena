@@ -138,10 +138,11 @@ class Adapter:
         Raise QuotaError when the tool answered and the answer is a named refusal."""
         raise NotImplementedError
 
-    def quota_account(self):
+    def quota_account(self, fingerprint=None):
         """Key the quota switch and snapshots are stored under. The default is the
-        config fingerprint; an adapter with a stable account id may return that instead."""
-        return self.fingerprint()["config_fingerprint"]
+        config fingerprint; an adapter with a stable account id may return that instead.
+        ``fingerprint`` is one the caller already holds, for a caller that must not compute it."""
+        return (fingerprint or self.fingerprint())["config_fingerprint"]
 
 
 class QuotaError(Exception):
@@ -192,7 +193,9 @@ class FakeAdapter(Adapter):
         return self.command + ["--tool", self.tool, "--model", call["model"]]
 
     def parse(self, stdout, exit_code, call_dir=None):
-        text = stdout.decode("utf-8", "replace").strip()
+        # Lines the stand-in CLI prints as events on the way are not part of its reply.
+        text = "\n".join(line for line in stdout.decode("utf-8", "replace").splitlines()
+                         if not line.startswith('{"activity": true')).strip()
         if exit_code != 0:
             return {"ok": False, "error": "tool_error", "text": text}
         if not text:

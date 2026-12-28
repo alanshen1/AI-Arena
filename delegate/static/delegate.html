@@ -16,6 +16,8 @@
     <button class="nav" data-view="budget"><svg class="icon ic-chart" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M8 16v-5m5 5V5m5 11V8"/></svg>调用与预算</button>
     <button class="nav" data-view="settings"><svg class="icon ic-sliders" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1 -4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1 -4 0 2 2 0 1 1 4 0"/></svg>编排设置</button>
   </nav>
+  <div class="caps" id="caps" hidden></div>
+  <nav class="docs" id="docs" aria-label="文档" hidden></nav>
   <div class="conn" id="conn" role="status" aria-live="polite">正在连接</div>
   <button id="theme" class="icon-btn" title="切换到浅色" aria-label="切换到浅色"><svg class="icon ic-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1 -10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="icon ic-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/></svg></button>
 </header>
@@ -113,27 +115,43 @@
   <section id="new" class="panel" hidden aria-label="新建委派">
     <div class="head"><h2><svg class="icon ic-plus" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>新建委派</h2><button id="new-close" aria-label="关闭">×</button></div>
     <label>目标<textarea id="f-goal" rows="4" placeholder="描述需要团队完成的工作和预期交付物"></textarea></label>
-    <label>工作目录（绝对路径）<input id="f-cwd" placeholder="/Users/…/project" type="text" autocomplete="off" aria-describedby="f-cwd-hint"></label>
-    <p class="hint field-hint" id="f-cwd-hint">AI 团队可以读取的文件夹。Git 项目只包含已跟踪的文件；疑似凭据、二进制和超过 1 MiB 的文件会自动排除。目标里提到的其他位置，AI 读不到。</p>
+    <label for="f-criteria">成功标准（可选）<button type="button" class="info" aria-controls="f-criteria-hint" aria-expanded="false" aria-label="成功标准的说明"></button><textarea id="f-criteria" rows="2" placeholder="怎样才算做成，例如：每条结论都给出文件位置" aria-describedby="f-criteria-hint"></textarea></label>
+    <p class="hint field-hint" id="f-criteria-hint" hidden>成功标准：整次委派要达到的结果。它只交给 Orchestrator（规划和协调时）与 Synthesizer（写报告时）；执行者和验收者看到的是 Orchestrator 在计划里为每个任务写的验收标准，你在批准计划时可以逐条核对。</p>
+    <label for="f-cwd">工作目录（绝对路径）<button type="button" class="info" aria-controls="f-cwd-hint" aria-expanded="false" aria-label="工作目录的说明"></button><input id="f-cwd" placeholder="/Users/…/project" type="text" autocomplete="off" aria-describedby="f-cwd-hint"></label>
+    <p class="hint field-hint" id="f-cwd-hint" hidden>AI 团队可以读取的文件夹。Git 项目只包含已跟踪的文件；疑似凭据、二进制、不是 UTF-8 编码的文本和超过 4 MiB 的文件会自动排除。材料最多 2 万个文件、合计 256 MiB，超出的部分按路径顺序排除，并在预检里提示。目标里提到的其他位置，AI 读不到。</p>
     <div class="grid">
-      <label>编排模式<select id="f-pattern"></select></label>
-      <label>材料读取方式<select id="f-read-mode" aria-describedby="f-read-mode-hint"></select></label>
-      <label>调用硬上限（整数，最少 3 次）<input id="f-limit" type="number" min="3" step="1" value="6"></label>
+      <label for="f-pattern">编排模式<button type="button" class="info" aria-controls="f-pattern-hint" aria-expanded="false" aria-label="编排模式的说明"></button><select id="f-pattern" aria-describedby="f-pattern-hint"></select></label>
+      <label for="f-read-mode">材料读取方式<button type="button" class="info" aria-controls="f-read-mode-hint" aria-expanded="false" aria-label="材料读取方式的说明"></button><select id="f-read-mode" aria-describedby="f-read-mode-hint"></select></label>
+      <label for="f-limit">调用硬上限（整数，最少 3 次）<button type="button" class="info" aria-controls="f-limit-hint" aria-expanded="false" aria-label="调用硬上限的说明"></button><input id="f-limit" aria-describedby="f-limit-hint" type="number" min="3" step="1" value="8"></label>
       <label id="f-scarce-box" hidden>稀缺调用上限<input id="f-scarce" type="number" min="0" step="1" value="0"></label>
-      <label class="check"><input id="f-repair" type="checkbox" checked> 允许规划修复一次</label>
+      <label id="f-participants-box" hidden>圆桌参与槽位数（2–4）<input id="f-participants" type="number" min="2" max="4" step="1" value="2"></label>
+      <label id="f-rounds-box" hidden>圆桌讨论轮次（1–4）<input id="f-rounds" type="number" min="1" max="4" step="1" value="2"></label>
+      <label class="check" for="f-repair"><input id="f-repair" type="checkbox" checked aria-describedby="f-repair-hint"> 允许规划修复一次<button type="button" class="info" aria-controls="f-repair-hint" aria-expanded="false" aria-label="规划修复的说明"></button></label>
+      <label id="f-review-box" for="f-review" hidden>验收策略（试验功能）<select id="f-review">
+        <option value="off">不验收，全部免审</option>
+        <option value="writes_only">只验收计划标记的任务</option>
+        <option value="strict">每个任务都验收</option>
+      </select></label>
+      <label class="check" for="f-questions"><input id="f-questions" type="checkbox" checked aria-describedby="f-questions-hint"> 允许任务向你提问（关闭后，拿不准的事项写进报告的未决项）<button type="button" class="info" aria-controls="f-questions-hint" aria-expanded="false" aria-label="任务提问的说明"></button></label>
     </div>
-    <p class="hint" id="f-read-mode-hint" aria-live="polite"></p>
+    <p class="hint" id="f-group-hint" hidden aria-live="polite"></p>
+    <p class="hint" id="f-pattern-hint" hidden>编排模式：决定任务怎么分给团队里的执行者。选“自动”时由 Orchestrator 按目标挑选；括号里写着原因的选项当前不可用。</p>
+    <p class="hint" id="f-read-mode-hint" hidden aria-live="polite"></p>
+    <p class="hint" id="f-limit-hint" hidden>调用硬上限：本次委派最多调用模型的总次数，规划、执行和汇总都计入，用完就不再发起新调用。预检会提示上限是否低于所选模式的已知最少次数；批准计划时，上限不够跑完计划也会被拒绝。</p>
+    <p class="hint" id="f-repair-hint" hidden>规划修复：Orchestrator 给出的计划格式不对或不符合规则时，把错误告诉它再规划一次，最多一次，会多占用 1 次调用；如果调用次数已经用完，就不会修复，直接标记为规划失败。关闭后，计划不合格就直接标记为规划失败。</p>
+    <p class="hint" id="f-questions-hint" hidden>任务提问：开启时，执行中的任务遇到需要你决定的事会暂停，在委派详情里列出选项等你回答（每个任务最多问 2 次）；回答后该任务重新执行，会多占用调用次数。关闭后任务不会停下来，拿不准的事项写进报告的未决项。</p>
     <div id="draft-graph" hidden>
       <p id="draft-summary" class="pattern-summary" aria-live="polite"></p>
       <div class="flow" id="draft-map"></div>
     </div>
-    <p class="hint">P1 仅允许只读任务。执行前需要你批准计划，执行后跳过自动验收。</p>
-    <p class="hint" id="preflight-hint">预检只在本机检查，不调用模型。它会列出将提供的文件、排除项、材料去向和未满足的条件，确认后才能创建委派。</p>
-    <div class="actions"><button id="btn-preflight" class="primary" aria-describedby="preflight-hint">预检</button></div>
+    <p class="hint" id="f-review-note" aria-live="polite">只允许只读任务。执行前需要你批准计划；本次不做自动验收，任务结果直接放行。</p>
+    <p class="hint" id="preflight-hint" hidden>预检只在本机检查，不调用模型。它会列出将提供的文件、排除项、材料去向和未满足的条件，确认后才能创建委派。</p>
+    <div class="actions"><button type="button" class="info" aria-controls="preflight-hint" aria-expanded="false" aria-label="预检的说明"></button><button id="btn-preflight" class="primary" aria-describedby="preflight-hint">预检</button></div>
     <div id="pre" hidden>
       <h3>预检结果</h3>
       <div id="pre-body"></div>
-      <div class="actions"><button id="btn-create" class="primary">确认并创建</button></div>
+      <p class="hint" id="create-hint" hidden>确认后立即创建委派并开始规划：Orchestrator 根据预检确认的内容生成计划，从这一步起调用模型、计入调用次数。计划出来后会停下等你批准，批准前不会执行任务。预检结果 10 分钟内有效，过期或改动表单后需要重新预检。</p>
+      <div class="actions"><button type="button" class="info" aria-controls="create-hint" aria-expanded="false" aria-label="确认并创建的说明"></button><button id="btn-create" class="primary" aria-describedby="create-hint">确认并创建</button></div>
     </div>
     <p class="error" id="new-error" role="alert"></p>
   </section>
@@ -142,11 +160,13 @@
     <div class="head">
       <div class="detail-heading"><h2><span id="d-goal"></span><button type="button" class="link" id="d-rename" data-action="rename" hidden>改名</button></h2><div class="hint" id="d-meta"></div></div>
       <div class="actions">
+        <button type="button" class="info" aria-controls="d-actions-hint" aria-expanded="false" aria-label="操作按钮的说明"></button>
         <button id="d-back">返回列表</button>
         <button id="d-clone" data-action="clone" hidden>复制为新委派</button>
         <button id="d-purge" data-action="delete" hidden>清理中间文件</button>
         <button id="d-delete" data-action="delete" hidden>删除委派</button>
         <button id="d-resume" data-action="resume" hidden>续跑</button>
+        <button id="d-append-open" hidden>追加任务</button>
         <button id="d-budget" data-action="budget" hidden>增额</button>
         <button id="d-synthesize" data-action="synthesize" hidden>提前汇总</button>
         <button id="d-retry-synthesis" data-action="retry_synthesis" hidden>重试汇总</button>
@@ -155,27 +175,83 @@
         <button id="d-cancel" data-action="cancel" hidden>永久取消</button>
       </div>
     </div>
+    <ul class="hint info-list" id="d-actions-hint" hidden></ul>
     <details id="d-original" hidden><summary>完整委派目标</summary><p></p></details>
     <p class="banner" id="d-wait" hidden></p>
+    <div id="d-activity" hidden></div>
     <div id="d-unknown"></div>
+    <p class="hint" id="d-coord-last" hidden></p>
+    <div id="d-coord" hidden>
+      <h3>协调建议<button type="button" class="info" aria-controls="d-coord-hint" aria-expanded="false" aria-label="协调建议的说明"></button></h3>
+      <p class="hint" id="d-coord-hint" hidden>Orchestrator 只提建议。追加或改派任务要你勾选、预览并批准后才生效，生效时生成新的计划版本；提前汇总要你另行确认。放弃建议后按原计划继续，这一轮已用的调用不退回，同一件事不会再问第二次。</p>
+      <p id="d-coord-why"></p>
+      <p id="d-coord-advice"></p>
+      <ul id="d-coord-items"></ul>
+      <ul class="hint" id="d-coord-refused"></ul>
+      <p class="hint" id="d-coord-cost"></p>
+      <div class="actions">
+        <button id="d-coord-preview">预览所选</button>
+        <button id="d-coord-approve" class="primary">批准调整</button>
+        <button id="d-coord-final" class="primary">采纳并提前汇总</button>
+        <button id="d-coord-discard">放弃建议</button>
+      </div>
+    </div>
+    <div id="d-append" hidden>
+      <h3>追加任务<button type="button" class="info" aria-controls="d-append-hint" aria-expanded="false" aria-label="追加任务的说明"></button></h3>
+      <p class="hint" id="d-append-hint" hidden>在已批准的计划上再加任务，不调用模型，也不占协调轮次。追加的任务只能依赖已放行的任务或同批追加的任务；每次委派最多追加 3 项，任务总数不超过 8 项。有调用在进行时，先暂停派发新任务，等它们结束后再生成预览；批准前不会执行。</p>
+      <p id="d-append-note"></p>
+      <label id="d-append-edit">要追加的任务（JSON 数组，字段与计划里的任务相同）<textarea id="d-append-json" rows="9" spellcheck="false"></textarea></label>
+      <div class="actions">
+        <button id="d-append-preview">预览</button>
+        <button id="d-append-approve" class="primary">批准追加</button>
+        <button id="d-append-withdraw">撤销追加</button>
+        <button id="d-append-close">收起</button>
+      </div>
+    </div>
     <div id="d-plan" hidden>
-      <h3><svg class="icon ic-flow" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h6v6H3zM15 3h6v6h-6zM15 15h6v6h-6zM9 12h1q2 0 2-2V8q0-2 2-2h1m-6 6h1q2 0 2 2v2q0 2 2 2h1"/></svg>计划审批</h3>
+      <h3><svg class="icon ic-flow" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h6v6H3zM15 3h6v6h-6zM15 15h6v6h-6zM9 12h1q2 0 2-2V8q0-2 2-2h1m-6 6h1q2 0 2 2v2q0 2 2 2h1"/></svg>计划审批<button type="button" class="info" aria-controls="d-plan-hint" aria-expanded="false" aria-label="计划审批的说明"></button></h3>
+      <p class="hint" id="d-plan-hint" hidden>Orchestrator 生成的任务分配。可以直接批准并开始执行；也可以编辑计划 JSON，点“重新预览”检查通过后再批准。拒绝初始计划会永久取消本次委派，已用的调用不会退回。</p>
       <p class="hint" id="d-plan-meta"></p>
+      <p class="hint" id="d-plan-calls"></p>
+      <p class="hint pre-warn" id="d-plan-calls-warn" hidden></p>
+      <p class="hint" id="d-plan-quota" hidden></p>
       <div class="review">
         <div><h4 id="plan-summary">任务分配</h4><ol id="plan-steps"></ol></div>
         <label>计划 JSON（编辑后请重新预览）<textarea id="d-plan-json" rows="12" spellcheck="false"></textarea></label></div>
+      <fieldset id="d-coord-set" hidden>
+        <legend>动态协调（试验功能）</legend>
+        <label><input type="checkbox" id="c-on"> 运行中遇到下列情况时，向 Orchestrator 征询一次建议</label>
+        <div id="c-more" hidden>
+          <label>最多 <select id="c-rounds"><option>1</option><option>2</option><option>3</option><option selected>4</option></select> 轮</label>
+          <span id="c-triggers">
+            <label><input type="checkbox" value="failure" checked> 任务失败或验收未通过</label>
+            <label><input type="checkbox" value="convergence"> 无法继续且仍有缺口</label>
+            <label><input type="checkbox" value="escalation"> 验收上报计划有问题</label>
+            <label><input type="checkbox" value="checkpoint"> 到达里程碑</label>
+          </span>
+          <div id="c-marks" hidden>里程碑任务：<span id="c-mark-list"></span></div>
+        </div>
+        <div id="c-append-row">
+          <label><input type="checkbox" id="c-append" checked> 批准后允许追加任务</label>
+          <label id="c-append-more">最多 <select id="c-append-limit"><option>1</option><option>2</option><option selected>3</option></select> 项</label>
+        </div>
+        <p class="hint" id="c-append-hint">Orchestrator 建议追加的任务和你自己手工追加的任务共用这个额度，每一项仍须你批准。关闭后，本次委派批准后不能再追加任务，这项设置批准后不能更改。</p>
+        <p class="hint">每一轮新增 1 次 Orchestrator 调用，并把各任务的状态和已放行结果的摘要发给它。它只提建议：追加或改派任务须你批准，提前汇总须你确认。改动后请重新预览。</p>
+      </fieldset>
       <div class="actions">
         <button id="d-preview">重新预览</button>
         <button id="d-approve" class="primary"></button>
         <button id="d-reject">拒绝计划</button>
       </div>
+      <p class="hint" id="d-approve-why" hidden></p>
     </div>
     <section id="history-trace" hidden aria-labelledby="trace-heading">
       <div class="head">
-        <h3 id="trace-heading"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-9 4 18 3-9h4"/></svg>执行过程</h3>
+        <h3 id="trace-heading"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-9 4 18 3-9h4"/></svg>执行过程<button type="button" class="info" aria-controls="trace-hint" aria-expanded="false" aria-label="执行过程的说明"></button></h3>
         <span class="hint" id="trace-total"></span>
         <button type="button" class="link" id="trace-final" hidden>查看最终汇总 ↓</button>
       </div>
+      <p class="hint" id="trace-hint" hidden>按发起顺序列出每一次模型调用。选中一次调用，可以查看分配给它的任务、发送的 Prompt 和输出结果；“执行日志”记录委派和任务的状态变化。</p>
       <p id="trace-message" role="status" hidden></p>
       <div class="trace-split" hidden>
         <div id="trace-calls" role="group" aria-label="按发起顺序排列的调用"></div>
@@ -195,12 +271,21 @@
       </div>
       <details id="trace-events"><summary>执行日志</summary><ol></ol></details>
     </section>
+    <details id="d-deps" hidden>
+      <summary>依赖视图</summary>
+      <p class="hint">按依赖关系从左到右排列任务。实线是真实的依赖边，红色的边通向造成阻塞的任务，虚线是已豁免的边，虚线框是尚未批准的任务。点一个任务查看它的各次执行与验收。</p>
+      <div class="scroll"><svg id="d-deps-svg" role="img" aria-label="任务依赖图"></svg></div>
+      <p class="hint" id="d-deps-note" hidden></p>
+      <div id="d-deps-history" hidden></div>
+    </details>
     <details id="d-team" hidden><summary>本次委派的团队</summary><ul></ul></details>
+    <p class="hint" id="d-tasks-hint" hidden>每个任务的执行者、依赖和当前状态。任务提出问题或被中止时，在“操作”列答复或重试，每次都会新增一次调用。</p>
     <div class="scroll"><table id="d-tasks" hidden>
-      <thead><tr><th>任务</th><th>Subagent</th><th>依赖</th><th>状态</th><th>说明</th><th>操作</th></tr></thead>
+      <thead><tr><th>任务<button type="button" class="info" aria-controls="d-tasks-hint" aria-expanded="false" aria-label="任务表的说明"></button></th><th>Subagent</th><th>依赖</th><th>状态</th><th>说明</th><th>操作</th></tr></thead>
       <tbody></tbody>
     </table></div>
-    <div id="d-report" hidden tabindex="-1"><div class="head"><h3><svg class="icon ic-layers" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>最终报告</h3><div class="actions"><button class="link" id="d-source">查看原文</button><button id="d-export">导出 Markdown</button></div></div>
+    <div id="d-report" hidden tabindex="-1"><div class="head"><h3><svg class="icon ic-layers" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>最终报告<button type="button" class="info" aria-controls="d-report-hint" aria-expanded="false" aria-label="最终报告的说明"></button></h3><div class="actions"><button class="link" id="d-source">查看原文</button><button id="d-export">导出 Markdown</button></div></div>
+      <p class="hint" id="d-report-hint" hidden>Synthesizer 根据已放行的任务结果写成的报告。可以切换查看原文，或导出为 Markdown 文件。</p>
       <div id="d-readable"></div><pre id="d-report-text" hidden></pre></div>
     <p class="error" id="d-error" role="alert"></p>
   </section>
@@ -211,6 +296,7 @@
   <header><h2 id="team-title"><svg class="icon ic-team" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M17 4a4 4 0 0 1 0 8m1 3q4 0 4 5"/></svg>团队配置</h2><button id="team-close" class="close" type="button" aria-label="关闭团队配置"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 3l10 10M13 3 3 13"/></svg></button></header>
   <div class="body">
     <label class="preset">团队预设<select id="team-preset"></select></label>
+    <span class="preset-actions"><button id="team-preset-save" type="button">另存为预设</button><button id="team-preset-delete" type="button" hidden>删除这个预设</button></span>
     <div class="team-heads" aria-hidden="true"><span>角色</span><span>工具</span><span>模型</span><span>档位</span></div>
     <div id="team-rows"><button id="team-add" type="button">添加 Subagent</button></div>
     <div class="option">

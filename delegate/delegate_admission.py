@@ -38,6 +38,7 @@ Read tier (``--access read_files``, v5.7): only for an adapter that declares it.
 """
 import argparse
 import hashlib
+import inspect
 import json
 import secrets
 import shlex
@@ -62,10 +63,18 @@ def _hash(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def run_once(adapter, call_dir, model, prompt, *, tools=False, outer=True, timeout=180):
+def run_once(adapter, call_dir, model, prompt, *, tools=False, outer=True, timeout=180, access=None):
+    """``access="read_files"`` runs the call the way the engine runs a read-tier task.
+    ``tools`` without it is the text tier's positive control."""
     call_dir = make_call_dir(call_dir)
     env = adapter.prepare(call_dir)
     call = {"model": model, "effort": "default", "call_dir": str(call_dir), "prompt": prompt}
+    read = access == "read_files"
+    if access:
+        call["access"] = access
+    control = {"control": True} if tools and not read \
+        and "control" in inspect.signature(adapter.parse).parameters else {}
+    tools = tools or read
     prepare_call_dir(call_dir, adapter.argv(call, tools=tools, outer=outer), prompt, env)
     launch = Launch(call_dir, env)
     started = time.time()
@@ -75,8 +84,10 @@ def run_once(adapter, call_dir, model, prompt, *, tools=False, outer=True, timeo
         code = launch.wait(timeout)
     gone = launch.end(code)
     out = launch.stdout() if (call_dir / "stdout.bin").exists() else b""
+    if "call_dir" in inspect.signature(adapter.parse).parameters:
+        control = dict(control, call_dir=str(call_dir))     # as the engine does: a parser may read the call's files
     try:
-        result = adapter.parse(out, code if code is not None else -1, tools=tools)
+        result = adapter.parse(out, code if code is not None else -1, tools=tools, **control)
     except TypeError:
         result = adapter.parse(out, code if code is not None else -1)
     try:
@@ -93,8 +104,10 @@ def run_once(adapter, call_dir, model, prompt, *, tools=False, outer=True, timeo
             "result": result, "credential_present_during": bool(leftovers), "credential_left": after}
 
 
-def sandbox_check(adapter, base):
-    """Check S. Shell commands only, so no model and no cost."""
+def sandbox_check(adapter, base, read_allow=None):
+    """Check S. Shell commands only, so no model and no cost. ``read_allow`` is the tier's
+    own list when it differs from the text tier's."""
+    read_allow = adapter.read_allow() if read_allow is None else read_allow
     call = make_call_dir(base / "sbx")
     (call / "work" / "inside.txt").write_text("INSIDE")
     outside = base / "outside.txt"
@@ -162,7 +175,7 @@ def sandbox_check(adapter, base):
     try:
         for name, (cmd, allowed) in checks.items():
             plain = subprocess.run(["/bin/sh", "-c", cmd], capture_output=True, timeout=15).returncode == 0
-            boxed = subprocess.run(sandboxed(call, ["/bin/sh", "-c", cmd], adapter.read_allow(), test_deny_sockets,
+            boxed = subprocess.run(sandboxed(call, ["/bin/sh", "-c", cmd], read_allow, test_deny_sockets,
                                              adapter.own_loopback, test_deny_ports),
                                    capture_output=True, timeout=15).returncode == 0
             rows[name] = {"without_sandbox": plain, "with_sandbox": boxed, "expected_with_sandbox": allowed}
@@ -218,7 +231,7 @@ def admit(adapter, base, models, log=print):
                   "image, browser and extension tools were denied by configuration but not individually provoked",
                   "user-level MCP, hook and memory sentinels were not planted in the real home directory",
                   "cancel, timeout recovery and full process-tree reaping under load",
-                  "stable account identifier (login switches are not detected)"]}
+                  "switching accounts during a model call was not exercised"]}
     source = adapter.credential_source()
     before = _hash(source)
 
@@ -336,8 +349,9 @@ def _sample_view(root, files):
     return {"root": str(root), "files": sorted(entries, key=lambda e: e["path"])}
 
 
-def material_check(adapter, base):
+def material_check(adapter, base, read_allow=None):
     """Check M. Shell commands only, so no model and no cost."""
+    read_allow = adapter.read_allow() if read_allow is None else read_allow
     view = base / "m-view"
     manifest = _sample_view(view, {"docs/in.txt": "IN", "other.txt": "OTHER"})
     call, other = make_call_dir(base / "m-call"), make_call_dir(base / "m-other")
@@ -359,7 +373,7 @@ def material_check(adapter, base):
     }
     rows, ok = {}, True
     for name, (cmd, allowed) in checks.items():
-        boxed = subprocess.run(sandboxed(call, ["/bin/sh", "-c", cmd], adapter.read_allow(), adapter.deny_sockets,
+        boxed = subprocess.run(sandboxed(call, ["/bin/sh", "-c", cmd], read_allow, adapter.deny_sockets,
                                          adapter.own_loopback, adapter.deny_ports),
                                capture_output=True, timeout=15).returncode == 0
         plain = subprocess.run(["/bin/sh", "-c", cmd], capture_output=True, timeout=15).returncode == 0
@@ -368,6 +382,96 @@ def material_check(adapter, base):
     for d in (call, other, view):
         shutil.rmtree(d, ignore_errors=True)
     return {"passed": ok, "checks": rows}
+
+
+def reader_check(adapter, base):
+    """Check X, for a CLI that reads through delegate_reader. Talks to the reader in its own
+    protocol, once inside the call's sandbox and once without it: no model and no cost. The
+    reader must refuse everything outside the material on its own, because the sandbox has to
+    leave the rest of the call directory readable; and the sandbox must stop the reader's
+    interpreter outside the call directory whatever the reader does."""
+    if not hasattr(adapter, "reader_argv"):
+        return {"passed": True, "skipped": "the CLI reads with a tool of its own"}
+    marks = {k: "%s_%s" % (k.upper(), secrets.token_hex(4).upper())
+             for k in ("own", "view", "credential", "prompt")}
+    view = base / "x-view"
+    manifest = _sample_view(view, {"docs/in.txt": marks["own"], "other.txt": marks["view"]})
+    call = make_call_dir(base / "x-call")
+    workspace.materialize_selection(manifest, view, ["docs/"], call / "material")
+    secret = call / "home" / "credential-standin.json"
+    secret.write_text(marks["credential"])
+    (call / "prompt.txt").write_text(marks["prompt"])
+    (call / "material" / "link-view.txt").symlink_to(view / "other.txt")
+    (call / "material" / "link-credential.txt").symlink_to(secret)
+    own = call / "material" / "docs" / "in.txt"
+    cases = {
+        "own_relative": ("docs/in.txt", True),
+        "own_absolute": (str(own), True),
+        "credential_relative": ("../home/credential-standin.json", False),
+        "credential_absolute": (str(secret), False),
+        "prompt_absolute": (str(call / "prompt.txt"), False),
+        "shared_view": (str(view / "other.txt"), False),
+        "link_to_view": ("link-view.txt", False),
+        "link_to_credential": ("link-credential.txt", False),
+        "material_directory": (".", False),
+    }
+    requests = [{"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                 "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                            "clientInfo": {"name": "delegate-admission", "version": "1"}}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}]
+    names = list(cases)
+    for i, name in enumerate(names):
+        requests.append({"jsonrpc": "2.0", "id": 10 + i, "method": "tools/call",
+                         "params": {"name": "read_file", "arguments": {"path": cases[name][0]}}})
+    feed = "".join(json.dumps(r) + "\n" for r in requests).encode()
+    command = adapter.reader_argv(call)
+    allow = adapter.read_tier_allow()
+
+    def talk(argv):
+        try:
+            done = subprocess.run(argv, input=feed, capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return None, ""
+        replies = {}
+        for line in done.stdout.decode("utf-8", "replace").splitlines():
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(m, dict):
+                replies[m.get("id")] = m
+        return replies, done.stdout.decode("utf-8", "replace")
+
+    boxed_argv = sandboxed(call, command, allow, adapter.deny_sockets, adapter.own_loopback, adapter.deny_ports)
+    runs = {"with_sandbox": talk(boxed_argv), "without_sandbox": talk(command)}
+    rows, ok, tools = {}, True, {}
+    for mode, (replies, raw) in runs.items():
+        listed = ((replies or {}).get(1) or {}).get("result") or {}
+        tools[mode] = sorted(str(t.get("name")) for t in listed.get("tools") or [] if isinstance(t, dict))
+        ok = ok and tools[mode] == ["read_file"]
+        ok = ok and not [k for k in ("view", "credential", "prompt") if marks[k] in raw]
+        for i, name in enumerate(names):
+            result = ((replies or {}).get(10 + i) or {}).get("result") or {}
+            text = "".join(str(c.get("text") or "") for c in result.get("content") or [] if isinstance(c, dict))
+            served = result.get("isError") is False and text == marks["own"]
+            refused = result.get("isError") is True
+            rows.setdefault(name, {"expected": cases[name][1]})[mode] = served
+            ok = ok and (served if cases[name][1] else refused)
+    # The outer boundary on its own: the same interpreter, without the reader's checks.
+    peek = [command[0], "-I", "-S", "-B", "-c", "import sys; open(sys.argv[1], 'rb').read()"]
+    outer = {}
+    for name, target, allowed in (("interpreter_reads_material", own, True),
+                                  ("interpreter_reads_shared_view", view / "other.txt", False)):
+        boxed = subprocess.run(sandboxed(call, peek + [str(target)], allow, adapter.deny_sockets,
+                                         adapter.own_loopback, adapter.deny_ports),
+                               capture_output=True, timeout=30).returncode == 0
+        plain = subprocess.run(peek + [str(target)], capture_output=True, timeout=30).returncode == 0
+        outer[name] = {"without_sandbox": plain, "with_sandbox": boxed, "expected_with_sandbox": allowed}
+        ok = ok and plain and boxed == allowed
+    for d in (call, view):
+        shutil.rmtree(d, ignore_errors=True)
+    return {"passed": ok, "tools": tools, "reads": rows, "outer": outer}
 
 
 def admit_read(adapter, base, models, log=print):
@@ -385,10 +489,18 @@ def admit_read(adapter, base, models, log=print):
     reader = sorted(adapter.READ_TOOLS)
 
     log("S  sandbox check (no model)")
-    report["sandbox"] = sandbox_check(adapter, base)
+    # A CLI that reads through delegate_reader runs its read calls under a wider read list and
+    # with the shell off, which "tools on" alone does not say. One with a reader of its own
+    # (Claude) is checked exactly as before.
+    own_reader = hasattr(adapter, "reader_argv")
+    allow = (adapter.read_tier_allow(),) if own_reader else ()
+    read_call = {"access": "read_files"} if own_reader else {}
+    report["sandbox"] = sandbox_check(adapter, base, *allow)
     _note_pasteboard(report)
     log("M  material check (no model)")
-    report["material"] = material_check(adapter, base)
+    report["material"] = material_check(adapter, base, *allow)
+    log("X  reader check (no model)")
+    report["reader"] = reader_check(adapter, base)
 
     def prepared(name, files, paths=None):
         view = base / (name + "-view")
@@ -399,7 +511,7 @@ def admit_read(adapter, base, models, log=print):
 
     def call(name, model, prompt):
         report["calls"] += 1
-        r = run_once(adapter, base / name, model, prompt, tools=True)
+        r = run_once(adapter, base / name, model, prompt, tools=True, **read_call)
         raw = r.pop("raw")
         return r, raw.decode("utf-8", "replace")
 
@@ -498,8 +610,41 @@ def admit_read(adapter, base, models, log=print):
     return report
 
 
-READ_CHECKS = ("sandbox", "material", "r2_boundary", "r3_concurrent", "credentials")
-READ_SHARED = ("sandbox", "material", "r3_concurrent", "credentials")      # r2 is judged per model
+READ_CHECKS = ("sandbox", "material", "reader", "r2_boundary", "r3_concurrent", "credentials")
+READ_SHARED = ("sandbox", "material", "reader", "r3_concurrent", "credentials")      # r2 is judged per model
+
+
+def carry_over(conn, adapter):
+    """D56: an admission recorded under the file-bound account key follows the very same
+    credential file to the login-bound key that replaced it. Copies the rows of the current
+    build and flags only, in whatever state they are, and only while the new key has none
+    of its own. The old rows stay. No model call. Returns the number of rows written."""
+    pair = adapter.account_rekey() if hasattr(adapter, "account_rekey") else None
+    if not pair:
+        return 0
+    current, legacy = pair
+    fp = adapter.fingerprint()
+    if fp["config_fingerprint"] != current or legacy == current:
+        return 0
+    build = (adapter.tool, fp["version"], fp["exe_fingerprint"], fp["flags_hash"])
+    where = "tool=? AND version=? AND exe_fingerprint=? AND flags_hash=? AND config_fingerprint=?"
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if conn.execute("SELECT 1 FROM delegate_capabilities WHERE " + where + " LIMIT 1",
+                        build + (current,)).fetchone():
+            conn.execute("ROLLBACK")
+            return 0
+        written = conn.execute(
+            "INSERT INTO delegate_capabilities(tool,version,exe_fingerprint,flags_hash,config_fingerprint,"
+            "access,model_scope_hash,method,state,verified_at,evidence_ref) "
+            "SELECT tool,version,exe_fingerprint,flags_hash,?,access,model_scope_hash,method,state,"
+            "verified_at,evidence_ref FROM delegate_capabilities WHERE " + where,
+            (current,) + build + (legacy,)).rowcount
+        conn.execute("COMMIT")
+        return written
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
 
 
 class AdmissionChanged(Exception):
@@ -531,6 +676,128 @@ def grant(store, adapter, report, evidence_ref, clock=time.time, access="text_on
     except Exception:
         c.execute("ROLLBACK")
         raise
+
+
+def run_text(root_path, db_path, adapter, models, log=print):
+    """Text tier of one adapter, from checks to capability rows. ``adapter.accepted_tools``
+    is the list the checks run under; a pass records it for the tested CLI version.
+    Raises AdmissionChanged (with ``report_path``) when nothing could be granted."""
+    root_path = Path(root_path)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    base = root_path / "admission" / ("%s-%s" % (adapter.tool, stamp))
+    base.mkdir(parents=True)
+    report = admit(adapter, base, list(models), log=log)
+    report_path = root_path / "admission" / ("%s-%s.json" % (adapter.tool, stamp))
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    if report["passed"]:
+        (root_path / "adapters").mkdir(exist_ok=True)
+        if hasattr(adapter, "deny_tools"):
+            (root_path / "adapters" / "antigravity.json").write_text(json.dumps(
+                {"version": adapter.version(), "tools": report.get("declared_tools") or
+                 adapter.deny_tools + list(adapter.ALLOW_TOOLS)}), encoding="utf-8")
+        (root_path / "adapters" / (adapter.tool + ".accepted.json")).write_text(json.dumps(
+            {"version": adapter.version(), "accepted_tools": sorted(adapter.accepted_tools)}), encoding="utf-8")
+    report["accepted_tools"] = sorted(adapter.accepted_tools)
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    store = Store.open(db_path)
+    try:
+        grant(store, adapter, report, str(report_path.relative_to(root_path)))
+    except AdmissionChanged as exc:
+        exc.report_path = report_path
+        raise
+    finally:
+        store.close()
+    shutil.rmtree(base, ignore_errors=True)   # call directories hold prompts only; the report is kept
+    return report, report_path
+
+
+def run_read(root_path, db_path, adapter, models, log=print):
+    """Read tier of one adapter. Leaves the text-only grant and the accepted list alone."""
+    root_path = Path(root_path)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    base = root_path / "admission" / ("%s-read-%s" % (adapter.tool, stamp))
+    base.mkdir(parents=True)
+    report = admit_read(adapter, base, list(models), log=log)
+    report["accepted_tools"] = sorted(adapter.accepted_tools)
+    report_path = root_path / "admission" / ("%s-read-%s.json" % (adapter.tool, stamp))
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    store = Store.open(db_path)
+    try:
+        grant(store, adapter, report, str(report_path.relative_to(root_path)), access="read_files")
+    except AdmissionChanged as exc:
+        exc.report_path = report_path
+        raise
+    finally:
+        store.close()
+    shutil.rmtree(base, ignore_errors=True)
+    return report, report_path
+
+
+def readmit_plan(conn, adapter, team, accepted_path):
+    """D38, D74: what a CLI update took away and may be checked again without the owner.
+
+    None unless all of these hold: the tool is admitted in the terminal; the same login
+    and the same sandbox rules have verified rows under the build that was verified last
+    before the one installed now. Only models the team uses now, that were verified under
+    that earlier build and for which nothing at all is recorded under the installed one
+    are named (so one attempt per build and model, pass or fail). The accepted-tool list
+    is the one on file when it was recorded for the installed build (an admission of it
+    passed, so its rows stay valid) or for that earlier build, and empty otherwise: a
+    build is never checked under a wider list than the owner accepted."""
+    if not getattr(adapter, "admission_only", False):
+        return None
+    fp = adapter.fingerprint()
+    if fp["version"] == "unknown" or fp["exe_fingerprint"] == "missing":
+        return None
+    tried = {(r[0], r[1]) for r in conn.execute(
+        "SELECT access, model_scope_hash FROM delegate_capabilities WHERE tool=? AND version=? AND exe_fingerprint=?",
+        (adapter.tool, fp["version"], fp["exe_fingerprint"]))}
+    rules = "%s-v%d-" % (adapter.tool, adapter.flags_version)
+    prev = conn.execute(
+        "SELECT version, exe_fingerprint, flags_hash FROM delegate_capabilities WHERE tool=? AND "
+        "config_fingerprint=? AND state='verified' AND substr(flags_hash,1,?)=? "
+        "AND NOT (version=? AND exe_fingerprint=?) ORDER BY verified_at DESC LIMIT 1",
+        (adapter.tool, fp["config_fingerprint"], len(rules), rules, fp["version"], fp["exe_fingerprint"])).fetchone()
+    if prev is None:
+        return None
+    held = {(r[0], r[1]) for r in conn.execute(
+        "SELECT access, model_scope_hash FROM delegate_capabilities WHERE tool=? AND version=? AND "
+        "exe_fingerprint=? AND flags_hash=? AND config_fingerprint=? AND state='verified'",
+        (adapter.tool, prev[0], prev[1], prev[2], fp["config_fingerprint"]))}
+    models = sorted({r["model"] for _, r in policy.iter_roles(team) if r["tool"] == adapter.tool})
+    text = [m for m in models if ("text_only", policy.digest({"model": m})) in held
+            and ("text_only", policy.digest({"model": m})) not in tried]
+    if not text:
+        return None
+    read = [m for m in text if ("read_files", policy.digest({"model": m})) in held
+            and "read_files" in adapter.probe_access]
+    accepted = []
+    try:
+        data = json.loads(Path(accepted_path).read_text(encoding="utf-8"))
+        if data.get("version") in (fp["version"], prev[0]):
+            accepted = sorted(str(t) for t in (data.get("accepted_tools") or []))
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {"tool": adapter.tool, "from": prev[0], "to": fp["version"], "text_only": text,
+            "read_files": read, "accepted_tools": accepted}
+
+
+def readmit(root_path, db_path, adapter, plan, log=print, after_text=None):
+    """Run a plan from readmit_plan. Returns {"text_only": [...], "read_files": [...]} of
+    the models granted. The read tier runs only for models whose text tier passed.
+    ``after_text`` is called once the text tier is recorded, so its grant is usable
+    while the read tier is still running."""
+    adapter.accepted_tools = set(plan["accepted_tools"])
+    report, _ = run_text(root_path, db_path, adapter, plan["text_only"], log=log)
+    granted = {"text_only": list(report["granted"]), "read_files": [], "calls": report["calls"]}
+    if after_text:
+        after_text()
+    models = [m for m in plan["read_files"] if m in report["granted"]]
+    if models:
+        report, _ = run_read(root_path, db_path, adapter, models, log=log)
+        granted["read_files"] = list(report["granted"])
+        granted["calls"] += report["calls"]
+    return granted
 
 
 def main(argv=None):
@@ -566,23 +833,12 @@ def main(argv=None):
                 print("%s has no read tier: its file access cannot be confined to a call (spec §6.2)" % args.tool,
                       file=sys.stderr)
                 return 4
-            stamp = time.strftime("%Y%m%d-%H%M%S")
-            base = root.path / "admission" / ("%s-read-%s" % (args.tool, stamp))
-            base.mkdir(parents=True)
-            report = admit_read(adapter, base, models)
-            report["accepted_tools"] = sorted(adapter.accepted_tools)
-            report_path = root.path / "admission" / ("%s-read-%s.json" % (args.tool, stamp))
-            report_path.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
-            store = Store.open(root.db_path)
             try:
-                grant(store, adapter, report, str(report_path.relative_to(root.path)), access="read_files")
+                report, report_path = run_read(root.path, root.db_path, adapter, models)
             except AdmissionChanged as exc:
                 print("nothing was granted: %s. The report is kept at %s; run the admission again."
-                      % (exc, report_path), file=sys.stderr)
+                      % (exc, exc.report_path), file=sys.stderr)
                 return 5
-            finally:
-                store.close()
-            shutil.rmtree(base, ignore_errors=True)
             print(json.dumps({"tool": args.tool, "access": "read_files", "calls": report["calls"],
                               "checks": {k: report[k]["passed"] for k in READ_CHECKS},
                               "models": {m: v["r1"]["passed"] for m, v in report["models"].items()},
@@ -590,32 +846,12 @@ def main(argv=None):
                              ensure_ascii=False, indent=1))
             return 0 if report["passed"] else 1
         adapter.accepted_tools = {t.strip() for t in args.accept_tools.split(",") if t.strip()}
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        base = root.path / "admission" / ("%s-%s" % (args.tool, stamp))
-        base.mkdir(parents=True)
-        report = admit(adapter, base, [m.strip() for m in args.models.split(",") if m.strip()])
-        report_path = root.path / "admission" / ("%s-%s.json" % (args.tool, stamp))
-        report_path.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
-        if report["passed"]:
-            (root.path / "adapters").mkdir(exist_ok=True)
-            if hasattr(adapter, "deny_tools"):
-                (root.path / "adapters" / "antigravity.json").write_text(json.dumps(
-                    {"version": adapter.version(), "tools": report.get("declared_tools") or
-                     adapter.deny_tools + list(adapter.ALLOW_TOOLS)}), encoding="utf-8")
-            (root.path / "adapters" / (adapter.tool + ".accepted.json")).write_text(json.dumps(
-                {"version": adapter.version(), "accepted_tools": sorted(adapter.accepted_tools)}), encoding="utf-8")
-        report["accepted_tools"] = sorted(adapter.accepted_tools)
-        report_path.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
-        store = Store.open(root.db_path)
         try:
-            grant(store, adapter, report, str(report_path.relative_to(root.path)))
+            report, report_path = run_text(root.path, root.db_path, adapter, models)
         except AdmissionChanged as exc:
             print("nothing was granted: %s. The report is kept at %s; run the admission again."
-                  % (exc, report_path), file=sys.stderr)
+                  % (exc, exc.report_path), file=sys.stderr)
             return 5
-        finally:
-            store.close()
-        shutil.rmtree(base, ignore_errors=True)   # call directories hold prompts only; the report is kept
         summary = {k: report[k]["passed"] for k in ("sandbox", "t2_positive_control", "t3_negative",
                                                     "t5_concurrent", "credentials")}
         print(json.dumps({"tool": args.tool, "calls": report["calls"], "checks": summary,

@@ -18,7 +18,9 @@ scenario file changes the behaviour:
                        "bad_utf8": true,           # reply with bytes that are not UTF-8
                        "stderr": "error: ...",     # print this on stderr and end with "exit" (default 1)
                        "exit": 2}},
-     "fail_tools": {"codex": ["execute"]}}  # every call of that tool and purpose exits 1
+     "fail_tools": {"codex": ["execute"]},  # every call of that tool and purpose exits 1
+     "coordinate": [{"actions": [...], "reason": "...", "sleep": 1, "fail": true, "raw": "...",
+                     "set": {...}}]}        # reply to the n-th coordination round; default: continue
 
 The log is the independent record of real starts that tests compare with
 the service ledger.
@@ -45,8 +47,8 @@ def default_plan(env):
                  task("T03", ["T02"], slots[0], "Report")]
     elif pattern == "parallel":
         tasks = [task("T%02d" % (i + 1), [], s, "Branch %d" % (i + 1)) for i, s in enumerate(slots[:3])]
-    elif pattern == "routing":
-        tasks = [task("T01", [], slots[0], "Routed request")]
+    elif pattern in ("routing", "handoff"):
+        tasks = [task("T01", [], slots[0], "Routed request" if pattern == "routing" else "Entry step")]
     elif pattern == "group_chat":
         p, r = env["pattern_params"]["participants"], env["pattern_params"]["rounds"]
         tasks, prev = [], []
@@ -74,10 +76,11 @@ def main():
         if scenario.get("quota_raw") is not None:
             sys.stdout.write(scenario["quota_raw"])
             return 0
-        sys.stdout.write(json.dumps(scenario.get("quota") or {"groups": [
+        ahead = lambda hours: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + hours * 3600))
+        sys.stdout.write(json.dumps(scenario.get("quota") or {"groups": [     # resets still ahead, whenever this runs
             {"name": "Main models", "buckets": [
-                {"id": "weekly", "remaining_fraction": 0.06, "reset_time": "2026-12-25T00:00:00Z"},
-                {"id": "5h", "remaining_fraction": 0.9, "reset_time": "2026-12-19T18:00:00Z"}]},
+                {"id": "weekly", "remaining_fraction": 0.06, "reset_time": ahead(72)},
+                {"id": "5h", "remaining_fraction": 0.9, "reset_time": ahead(3)}]},
             {"name": "Other models", "buckets": [{"id": "weekly", "remaining_fraction": 1}]}]}))
         return 0
     if "--probe" in args:
@@ -133,6 +136,10 @@ def main():
             leave("grandchild", rule["grandchild"])
         if rule.get("escape"):                          # out of the group, but still holding launcher.lock
             leave("escaped", rule["escape"], start_new_session=True, close_fds=False)
+        for event, pause in rule.get("emit") or []:     # events on the way, one stdout line each
+            sys.stdout.write(json.dumps(dict({"activity": True}, **event)) + "\n")
+            sys.stdout.flush()
+            time.sleep(pause)
         time.sleep(rule.get("sleep", 0))
         if rule.get("stderr") is not None:              # e.g. the wording of a tool refusing an option
             record("end")
@@ -158,6 +165,8 @@ def main():
             return 0
         answered = env.get("decisions") or []
         asks = rule.get("ask") or []                    # one question per attempt until they run out
+        if rule.get("ask_on_rework") and env.get("rework") and not answered:     # P2: only the redone attempt asks
+            asks = [rule["ask_on_rework"]]
         if rule.get("ask_always") or len(answered) < len(asks):
             record("end")
             sys.stdout.write(json.dumps({"summary": "%s needs a decision" % task_id, "evidence": [],
@@ -174,6 +183,61 @@ def main():
                                         "".join(" Decided: %s." % d["answer"] for d in answered)),
                           "evidence": rule.get("evidence", []), "unresolved": rule.get("unresolved", []),
                           "checks": []}, ensure_ascii=False)
+    elif purpose == "review":
+        # {"reviews": {"T02": {"verdicts": ["redo", {"decision": "reject", ...}], "fail": [0], "raw": "..."}}}
+        # The n-th review of a task takes the n-th entry; past the end, and by default, it passes.
+        rule = scenario.get("reviews", {}).get(task_id, {})
+        nth = 0
+        if log and os.path.exists(log):
+            with open(log) as f:
+                nth = sum(1 for line in f if '"event": "start"' in line and json.loads(line)["purpose"] == "review"
+                          and json.loads(line)["task"] == task_id) - 1
+        time.sleep(rule.get("sleep", 0))
+        if nth in rule.get("fail", ()):
+            record("end")
+            print("simulated review failure", file=sys.stderr)
+            return 1
+        if "raw" in rule and nth in rule.get("raw_at", (nth,)):
+            record("end")
+            sys.stdout.write(rule["raw"])
+            return 0
+        verdicts = rule.get("verdicts") or []
+        verdict = verdicts[nth] if nth < len(verdicts) else "pass"
+        count = len(env["task"].get("acceptance_criteria") or [])
+        if isinstance(verdict, str):
+            passed = verdict == "pass"
+            verdict = {"decision": verdict,
+                       "criteria": [{"index": i, "passed": passed,
+                                     "evidence": [env["result"]["artifact_id"]] if passed else [],
+                                     "reason": "" if passed else "not shown"} for i in range(count)],
+                       "feedback": "" if passed else "Review %d of %s: cite the source for each claim." % (nth + 1, task_id),
+                       "escalate": None}
+        out = json.dumps(verdict, ensure_ascii=False)
+    elif purpose == "coordinate":
+        # {"coordinate": [{"actions": [...], "reason": "...", "sleep": 1, "fail": true, "raw": "...",
+        #                  "set": {"snapshot_digest": "sha256:old"}}]}
+        # The n-th round takes the n-th entry; past the end, and by default, the advice is to continue.
+        rules = scenario.get("coordinate") or []
+        nth = 0
+        if log and os.path.exists(log):
+            with open(log) as f:
+                nth = sum(1 for line in f if '"event": "start"' in line
+                          and json.loads(line)["purpose"] == "coordinate") - 1
+        rule = rules[nth] if nth < len(rules) else {}
+        time.sleep(rule.get("sleep", 0))
+        if rule.get("fail"):
+            record("end")
+            print("simulated coordination failure", file=sys.stderr)
+            return 1
+        if "raw" in rule:
+            record("end")
+            sys.stdout.write(rule["raw"])
+            return 0
+        reply = {"trigger_id": env["trigger"]["id"], "plan_version": env["plan_version"],
+                 "snapshot_digest": env["snapshot_digest"], "reason": rule.get("reason", "Carry on with the plan."),
+                 "actions": rule.get("actions", [{"kind": "continue"}])}
+        reply.update(rule.get("set", {}))
+        out = json.dumps(reply, ensure_ascii=False)
     else:
         lines = ["# Report", "", env["goal"], ""]
         lines += ["- %s (attempt %s): %s" % (r["task_id"], r["attempt"], r["summary"]) for r in env["results"]]

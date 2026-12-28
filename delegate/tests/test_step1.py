@@ -20,7 +20,7 @@ from delegate.delegate_instance import DataRoot, DataRootOverlap, InstanceLocked
 from delegate.delegate_server import App, SessionManager, ApiError, control_call
 from delegate.tests.helpers import call, login
 
-SPEC = Path(__file__).resolve().parents[2] / "DELEGATE_DESIGN" / "DELEGATE_DESIGN.v5.15.2.md"
+SPEC = Path(__file__).resolve().parents[2] / "DELEGATE_DESIGN" / "DELEGATE_DESIGN.v6.4.md"
 
 
 @pytest.fixture
@@ -227,7 +227,7 @@ def test_model_catalog_prefers_fetched_lists():
     assert set(catalog) == set(policy.KNOWN_TOOLS)
     assert catalog["codex"] == [{"id": "gpt-x", "label": "GPT X"}, {"id": "gpt-y", "label": "gpt-y"}]
     assert [m["id"] for m in catalog["claude"]][0] == "opus"
-    assert len(catalog["claude"]) == 10
+    assert len(catalog["claude"]) == 14
     assert catalog["antigravity"][0] == {"id": "gemini-4-neon-high", "label": "Gemini Neon (High)"}
     assert policy.model_catalog(None) == policy.model_catalog({})
 

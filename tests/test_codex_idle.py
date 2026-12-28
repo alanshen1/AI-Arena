@@ -1,4 +1,5 @@
 """Exercise Arena's real watchdog and parser with a local, silent-then-answering CLI."""
+import subprocess
 from unittest import mock
 
 from test_arena_core import CoreCase, arena
@@ -8,12 +9,16 @@ class CodexIdle(CoreCase):
     def trial(self, events, pause, *, timeout=2, **options):
         cli = self.tmp / "codex"
         cli.write_text("""#!/bin/sh
+[ "$1" = warm ] && exit 0
 printf '%s\\n' 'WARNING: This thread is configured to ask a human for approval.' >&2
 """ + ''.join("printf '%s\\n' '" + line + "'\n" for line in events)
                        + f"sleep {pause}\n"
                        + """echo '{"type":"item.completed","item":{"type":"agent_message","id":"end","text":"final answer"}}'
 """)
         cli.chmod(0o700)
+        # macOS checks a newly written executable on its first launch, which at times takes
+        # over a second: longer than the 0.6 s silence limit below. Launch it once untimed.
+        subprocess.run([str(cli), "warm"], check=True, timeout=30)
         spec = dict(arena.DEFAULT_CFG["tools"]["codex"], cmd=[str(cli), "exec", "--json", "{prompt}"], continue_url="")
         run = arena.Run("silence", ["codex"])
         self.events = run.events

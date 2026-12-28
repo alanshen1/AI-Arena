@@ -5,6 +5,7 @@ Nothing here touches the database, the network or a model.
 """
 import hashlib
 import json
+import re
 
 from . import PHASE
 
@@ -109,10 +110,12 @@ def builtin_presets():
 
 
 # The models the team drawer offers when AI Arena has no fetched list for a tool. They only
-# save typing: a role may name any other id.
+# save typing: a role may name any other id. "opus" and "sonnet" are aliases whose version the
+# installed Claude CLI decides (5.6 from 2.1.354), so their labels name no version.
 BUILTIN_MODELS = {
-    "claude": [("opus", "Opus 5.5"), ("fable", "Fable 5.2"), ("sonnet", "Sonnet 5.5"),
-               ("haiku", "Haiku 5.5"), ("claude-opus-4-6", "Opus 4.6"),
+    "claude": [("opus", "Opus (CLI default)"), ("fable", "Fable 5.2"), ("sonnet", "Sonnet (CLI default)"),
+               ("haiku", "Haiku 5.5"), ("claude-opus-5-6", "Opus 5.6"), ("claude-sonnet-5-6", "Sonnet 5.6"),
+               ("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-opus-4-6", "Opus 4.6"),
                ("claude-fable-5-1", "Fable 5.1"), ("claude-haiku-4-5", "Haiku 4.5"),
                ("claude-sonnet-5", "Sonnet 5"), ("claude-opus-5", "Opus 5"), ("claude-fable-5", "Fable 5")],
     "codex": [("gpt-6.3-astra", "GPT-6.3 Astra"), ("gpt-6.2-sol", "GPT-6.2 Sol"),
@@ -313,13 +316,14 @@ def validate_limits(call_limit, scarce_limit, snapshot):
 
 
 # ---------------------------------------------------------------- patterns
-def pattern_catalog(phase=PHASE, snapshot=None, review_mode="off", coordination=False):
-    """The ``patterns`` array of GET /api/delegate/capabilities."""
+def pattern_catalog(phase=PHASE, snapshot=None, review_mode="off", coordination=False, offered=()):
+    """The ``patterns`` array of GET /api/delegate/capabilities. ``offered`` names the P2
+    patterns this service runs although its phase is P1 (the experimental switches)."""
     slots = len(snapshot["Subagents"]) if snapshot else None
     out = []
     for key in PATTERNS:
         reason = None
-        if phase == "P1" and key not in P1_PATTERNS:
+        if phase == "P1" and key not in P1_PATTERNS and key not in offered:
             reason = PATTERN_NEEDS[key]
         elif slots is not None:
             need = 2 if key == "handoff" else GROUP_CHAT_DEFAULT["participants"] if key == "group_chat" else 1
@@ -334,7 +338,7 @@ def pattern_catalog(phase=PHASE, snapshot=None, review_mode="off", coordination=
     return out
 
 
-def normalize_pattern(pattern, params, snapshot, phase=PHASE):
+def normalize_pattern(pattern, params, snapshot, phase=PHASE, offered=()):
     """Validate the pattern chosen at preflight. Returns (pattern, params or None)."""
     pattern = "auto" if pattern is None else pattern
     if pattern not in PATTERNS:
@@ -354,7 +358,7 @@ def normalize_pattern(pattern, params, snapshot, phase=PHASE):
                           field="pattern_params")
         params = {"participants": p, "rounds": r}
     unmet = []
-    if phase == "P1" and pattern not in P1_PATTERNS:
+    if phase == "P1" and pattern not in P1_PATTERNS and pattern not in offered:
         unmet.append(PATTERN_NEEDS[pattern])
     slots = len(snapshot["Subagents"])
     need = 2 if pattern == "handoff" else params["participants"] if pattern == "group_chat" else 1
@@ -380,6 +384,9 @@ MATERIAL_PATHS_MAX = 200
 REQUIRED_TASK_FIELDS = ("id", "title", "brief", "depends_on", "slot_id", "requested_access",
                         "acceptance_criteria", "deliverable")
 RESERVED_IDS = {"plan", "final", "synthesis", "orchestrator", "coordinator", "synthesizer"}
+# A task id is a path segment of its own routes (T/retry, T/decide) and a cell of the report
+# tables, so it is limited to what both carry unchanged (M51511-005).
+TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
 def _no_duplicate_keys(pairs):
@@ -600,6 +607,35 @@ def repair_json_strings(text, *, quote_parity=False):
     return "".join(out)
 
 
+MAX_JSON_DEPTH = 64
+
+
+def _check_json_depth(text, limit=MAX_JSON_DEPTH):
+    """Linear-time string-aware bracket nesting guard so Python 3.13+ C json.loads
+    cannot build thousands-deep structures that later overflow json.dumps (M516-004)."""
+    depth = 0
+    in_str = False
+    esc = False
+    for ch in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            depth += 1
+            if depth > limit:
+                raise ValueError("JSON is nested too deeply")
+        elif ch in "}]":
+            if depth > 0:
+                depth -= 1
+
+
 def loads_json_object(text, *, object_pairs_hook=None, info=None):
     """Parse one JSON object after unfencing; if strict json.loads fails on a
     braced object, fall back to deterministic string-escape repair.
@@ -609,6 +645,7 @@ def loads_json_object(text, *, object_pairs_hook=None, info=None):
     that passes ``info`` is told (``info["repaired"] = True``) and must leave a
     trace of it; a clean parse never sets the flag."""
     cleaned = unfence(text)
+    _check_json_depth(cleaned)
     kw = {"object_pairs_hook": object_pairs_hook} if object_pairs_hook is not None else {}
     try:
         return json.loads(cleaned, **kw)
@@ -622,6 +659,7 @@ def loads_json_object(text, *, object_pairs_hook=None, info=None):
     for parity in (True, False):
         repaired = repair_json_strings(cleaned, quote_parity=parity)
         if repaired != cleaned:
+            _check_json_depth(repaired)
             try:
                 data = json.loads(repaired, **kw)
             except PolicyError:
@@ -669,7 +707,7 @@ def topological_order(tasks):
 
 
 def validate_plan(plan, snapshot, *, pattern="auto", pattern_params=None, phase=PHASE,
-                  review_mode="off", from_model=True):
+                  review_mode="off", from_model=True, review=False):
     """Validate a parsed plan in the order of §3.2 and return it normalized.
 
     ``from_model`` is True for Orchestrator output, where ``pattern`` and
@@ -700,6 +738,9 @@ def validate_plan(plan, snapshot, *, pattern="auto", pattern_params=None, phase=
         tid = task["id"]
         if not isinstance(tid, str) or not tid or tid.lower() in RESERVED_IDS or tid in ids:
             raise invalid("task id must be unique and not reserved", field=where + ".id")
+        if not TASK_ID.fullmatch(tid):
+            raise invalid("task id takes 1 to 64 of the characters A-Z a-z 0-9 . _ - and starts with a letter "
+                          "or a digit", field=where + ".id")
         ids.append(tid)
         for name in ("title", "brief", "deliverable", "slot_id"):
             if not isinstance(task[name], str) or not task[name].strip():
@@ -772,7 +813,7 @@ def validate_plan(plan, snapshot, *, pattern="auto", pattern_params=None, phase=
         if task["slot_id"] not in slot_ids:
             raise invalid("slot does not exist in the approved team", field=where + ".slot_id")
         if phase == "P1":
-            if task["verify"]:
+            if task["verify"] and not review:       # review: the service runs with P2 acceptance on
                 raise invalid("P1 has no automatic review; verify must be false",
                               field=where + ".verify")
             if set(task["requested_access"]) - {"text_only", "read_files"}:
@@ -780,6 +821,128 @@ def validate_plan(plan, snapshot, *, pattern="auto", pattern_params=None, phase=
     if review_mode == "off" and any(t["verify"] for t in norm):
         raise invalid("review policy off conflicts with a task that needs review", field="tasks")
     return {"schema_version": 3, "tasks": norm}
+
+
+# ---------------------------------------------------------------- what the P2 patterns start with and need (§3.6)
+def pattern_preset(pattern, tasks):
+    """The coordination settings a first plan of this pattern gets, or None for the others."""
+    ids = [t["id"] for t in tasks]
+    if pattern == "supervisor":
+        return {"enabled": True, "max_rounds": 2, "triggers": ["failure", "escalation", "convergence"],
+                "checkpoint_task_ids": [], "allow_append": True, "append_limit": APPEND_MAX}
+    if pattern == "handoff":            # the newest task is the checkpoint: each hand-over is looked at
+        return {"enabled": True, "max_rounds": 3, "triggers": list(COORDINATION_TRIGGERS),
+                "checkpoint_task_ids": ids[-1:], "allow_append": True, "append_limit": APPEND_MAX}
+    if pattern == "magentic":           # the tasks that start it are the checkpoints
+        return {"enabled": True, "max_rounds": 4, "triggers": list(COORDINATION_TRIGGERS),
+                "checkpoint_task_ids": [t["id"] for t in tasks if not t["depends_on"]],
+                "allow_append": True, "append_limit": APPEND_MAX}
+    return None
+
+
+def check_pattern_settings(pattern, coordination):
+    """What a P2 pattern cannot do without. Anything else is the user's to change; to drop
+    one of these the plan is relaxed to ``auto``."""
+    def refuse(rule, message):
+        return PolicyError("PLAN_INVALID", message + "; relax the pattern to auto to change this",
+                           details={"pattern_rule": rule, "field": "coordination"})
+    if pattern in ("supervisor", "handoff", "magentic") and not coordination["enabled"]:
+        raise refuse(pattern + ".coordination_on", "%s needs coordination switched on" % pattern)
+    if pattern == "handoff" and "checkpoint" not in coordination["triggers"]:
+        raise refuse("handoff.checkpoint_trigger", "handoff needs the checkpoint trigger")
+    if pattern == "handoff" and not append_allowance(coordination)[0]:
+        raise refuse("handoff.allow_append", "handoff hands over by adding a task, so it needs appending allowed")
+
+
+# ---------------------------------------------------------------- coordination settings (P2, §3.5)
+COORDINATION_TRIGGERS = ("checkpoint", "failure", "escalation", "convergence")
+COORDINATION_ROUNDS_MAX = 4
+APPEND_MAX = 3                      # appended tasks one delegation may have approved, over all its versions
+
+
+def coordination_off():
+    return {"enabled": False, "max_rounds": 0, "triggers": [], "checkpoint_task_ids": []}
+
+
+def append_allowance(coordination):
+    """``(allowed, limit)``: whether tasks may be added to a delegation after its first approval,
+    by a round's proposal or by the user alike, and how many over all its versions (spec §3.4, M63-001).
+
+    A plan written before v6.3 has neither key. It is read by the rule it was approved under,
+    appending allowed up to ``APPEND_MAX``, and its body is never filled in: the body is part of
+    the digest the user approved."""
+    settings = coordination or {}
+    if "allow_append" not in settings:
+        return True, APPEND_MAX
+    if not settings["allow_append"]:
+        return False, 0
+    return True, min(settings.get("append_limit", APPEND_MAX), APPEND_MAX)
+
+
+def _append_settings(value):
+    """The two append keys of a ``coordination`` object, checked. Empty when neither was sent."""
+    if "allow_append" not in value:
+        if "append_limit" in value:
+            raise invalid("append_limit needs allow_append", field="coordination.append_limit")
+        return {}
+    allow, limit = value["allow_append"], value.get("append_limit")
+    if not isinstance(allow, bool):
+        raise invalid("allow_append must be a boolean", field="coordination.allow_append")
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= APPEND_MAX):
+        raise invalid("append_limit is 0 to %d" % APPEND_MAX, field="coordination.append_limit")
+    if not allow:
+        if limit:
+            raise invalid("appending that is off takes no append_limit", field="coordination.append_limit")
+        return {"allow_append": False, "append_limit": 0}
+    if limit == 0:
+        raise invalid("append_limit is 1 to %d when appending is allowed" % APPEND_MAX,
+                      field="coordination.append_limit")
+    return {"allow_append": True, "append_limit": APPEND_MAX if limit is None else limit}
+
+
+def validate_coordination(value, task_ids):
+    """The ``coordination`` object of a plan version, normalized. Off is the only form with
+    no rounds; on needs 1 to 4 rounds and at least one trigger kind, and a checkpoint can
+    only be a task of this plan. ``allow_append`` and ``append_limit`` say whether tasks may be
+    added later and how many: with coordination on they are always written out, with it off
+    only when the request names them (the user can still add tasks by hand)."""
+    if value is None:
+        return coordination_off()
+    if not isinstance(value, dict) or set(value) - {"enabled", "max_rounds", "triggers", "checkpoint_task_ids",
+                                                    "allow_append", "append_limit"}:
+        raise invalid("coordination takes enabled, max_rounds, triggers, checkpoint_task_ids, allow_append "
+                      "and append_limit", field="coordination")
+    append = _append_settings(value)
+    enabled, rounds = value.get("enabled", False), value.get("max_rounds", 0)
+    triggers, marks = value.get("triggers", []), value.get("checkpoint_task_ids", [])
+    if not isinstance(enabled, bool):
+        raise invalid("enabled must be a boolean", field="coordination.enabled")
+    if isinstance(rounds, bool) or not isinstance(rounds, int):
+        raise invalid("max_rounds must be an integer", field="coordination.max_rounds")
+    if not isinstance(triggers, list) or any(t not in COORDINATION_TRIGGERS for t in triggers):
+        raise invalid("triggers are checkpoint, failure, escalation and convergence",
+                      field="coordination.triggers")
+    if not isinstance(marks, list) or any(not isinstance(m, str) for m in marks):
+        raise invalid("checkpoint_task_ids must be a list of task ids", field="coordination.checkpoint_task_ids")
+    if not enabled:
+        if rounds or triggers or marks:
+            raise invalid("coordination that is off takes no rounds, triggers or checkpoints",
+                          field="coordination.enabled")
+        return dict(coordination_off(), **append)
+    if not 1 <= rounds <= COORDINATION_ROUNDS_MAX:
+        raise invalid("max_rounds is 1 to %d when coordination is on" % COORDINATION_ROUNDS_MAX,
+                      field="coordination.max_rounds")
+    kinds = [k for k in COORDINATION_TRIGGERS if k in triggers]        # no duplicates, one order
+    if not kinds:
+        raise invalid("coordination that is on needs at least one trigger", field="coordination.triggers")
+    known = set(task_ids)
+    if any(m not in known for m in marks):
+        raise invalid("a checkpoint must be a task of this plan", field="coordination.checkpoint_task_ids")
+    if marks and "checkpoint" not in kinds:
+        raise invalid("checkpoint_task_ids need the checkpoint trigger", field="coordination.triggers")
+    return {"enabled": True, "max_rounds": rounds, "triggers": kinds,
+            "checkpoint_task_ids": [t for t in task_ids if t in set(marks)],
+            **(append or {"allow_append": True, "append_limit": APPEND_MAX})}
 
 
 def _shape(rule, message, tasks=()):
@@ -874,7 +1037,11 @@ def detect_shape(tasks):
 
 # ---------------------------------------------------------------- budget estimate
 def estimate(n, r=0, *, m=MAX_TASKS, append=False, repairs=0, k=0, c=0):
-    """§7: B = 2 + N + R and U = B + 2R + 4A + P + K + C."""
-    a = min(3, max(0, m - n)) if append else 0
+    """§7: B = 2 + N + R and U = B + 2R + 4A + P + K + C.
+
+    ``append`` is how many tasks the plan may still have added to it (M64-001): the plan's own
+    allowance less what was already added. ``True`` is the allowance of a plan that names none."""
+    room = APPEND_MAX if append is True else int(append or 0)
+    a = max(0, min(room, APPEND_MAX, m - n))
     base = 2 + n + r
     return {"base": base, "upper": base + 2 * r + 4 * a + repairs + k + c, "append": a}

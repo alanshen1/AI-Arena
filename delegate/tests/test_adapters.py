@@ -53,11 +53,45 @@ def test_codex_tool_event_fails_a_text_only_call_unless_accepted():
     r = a.parse(out, 0)
     assert not r["ok"] and r["error"] == "tool_use_in_text_only"
     assert r["tool_events"] == ["mcp:codex/list_mcp_resources"]
-    assert a.parse(out, 0, tools=True)["ok"]                    # the positive control is allowed to use tools
+    assert a.parse(out, 0, tools=True, control=True)["ok"]      # the positive control is allowed to use tools
+    assert a.parse(out, 0, tools=True)["error"] == "tool_outside_read_only"     # v5.23.1: a read call is not
     a.accepted_tools = {"mcp:codex/list_mcp_resources"}
     assert a.parse(out, 0)["ok"]
     shell = {"type": "item.completed", "item": {"type": "command_execution", "command": "cat x"}}
     assert a.parse(J(shell, msg("x"), DONE), 0)["error"] == "tool_use_in_text_only"
+
+
+def test_codex_text_only_applies_to_admission_and_real_calls_but_not_positive_control(tmp_path):
+    a = codex()
+    call = {"model": "gpt-6.3-astra", "call_dir": str(tmp_path)}
+    probe = a.argv(call, outer=False)
+    live = a.argv(dict(call, access="text_only"), outer=False)
+    control = a.argv(call, tools=True, outer=False)
+    assert probe == live
+    overrides = [v for v in live if v.startswith("developer_instructions=")]
+    assert len(overrides) == 1
+    rule = json.loads(overrides[0].split("=", 1)[1])
+    assert "Do not call any tools" in rule and "exec" in rule
+    assert live[live.index(overrides[0]) - 1] == "-c"
+    assert not any(v.startswith("developer_instructions=") for v in control)
+    assert "shell_tool" in live and "shell_tool" not in control
+    assert live[live.index("-m") + 1] == "gpt-6.3-astra"
+    assert a.fingerprint()["flags_hash"].startswith("codex-v5-")
+
+
+def test_codex_exec_around_accepted_mcp_calls_still_fails_text_only():
+    # 0.179.0 emits an outer exec pair even when the nested MCP event is accepted.
+    a = codex()
+    a.accepted_tools = {"mcp:codex/list_mcp_resources", "mcp:codex/list_mcp_resource_templates"}
+    wrapper = {"id": "item_1", "type": "tool_call", "tool": "exec"}
+    nested = {"type": "item.completed", "item": {"id": "item_2", "type": "mcp_tool_call",
+                                                "server": "codex", "tool": "list_mcp_resources"}}
+    assert a.parse(J(nested, msg("DENIED"), DONE), 0)["ok"]
+    out = J({"type": "item.started", "item": wrapper}, nested,
+            {"type": "item.completed", "item": wrapper}, msg("DENIED"), DONE)
+    result = a.parse(out, 0)
+    assert not result["ok"] and result["error"] == "tool_use_in_text_only"
+    assert a.tool_violation(result["tool_events"])
 
 
 def agy(deny=("view_file", "run_command")):

@@ -9,9 +9,11 @@ is reaped. Nothing here logs, returns or stores a credential.
 An adapter starts with no verified access. Access is granted only by
 ``delegate_admission`` after its checks pass on this machine.
 """
+import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,8 +39,28 @@ def _project(src, dst):
     os.chmod(dst, 0o600)
 
 
+NON_SECRET_JSON_KEYS = frozenset((
+    "account_id", "auth_provider_x509_cert_url", "auth_uri", "client_id",
+    "client_x509_cert_url", "email", "expiry", "expiry_date", "issuer",
+    "project_id", "quota_project_id", "redirect_uris", "scope", "scopes",
+    "token_type", "token_uri", "type", "universe_domain", "username",
+))
+
+
+def _is_public_metadata_value(val):
+    low = val.lower()
+    if low.startswith(("http://", "https://")):
+        # A URL is public only when it carries nothing but a place: no user, query or fragment (M5163-001).
+        return not any(ch in val for ch in "?#@")
+    if low.endswith(".apps.googleusercontent.com") and "/" not in low:
+        return True
+    return False
+
+
 def _extract_tokens(raw_text):
-    """Extract candidate secret tokens (>=16 non-space chars) in memory only for echo detection."""
+    """Extract candidate secret tokens (>=16 non-space chars) in memory only for echo detection.
+    Public OAuth URLs and non-secret metadata fields are excluded to prevent false-positive scrubbing (D46);
+    a URL with a user, a query or a fragment is kept, and so is text that is not JSON (M5163-001)."""
     out = set()
     raw_text = (raw_text or "").strip()
     if not raw_text:
@@ -46,29 +68,40 @@ def _extract_tokens(raw_text):
     try:
         obj = json.loads(raw_text)
     except ValueError:
-        if len(raw_text) >= 16:
+        if len(raw_text) >= 16 and not _is_public_metadata_value(raw_text):   # not JSON: the whole text
             out.add(raw_text)
         return tuple(out)
     stack = [obj]
     while stack:
         cur = stack.pop()
         if isinstance(cur, dict):
-            stack.extend(cur.values())
+            for k, v in cur.items():
+                if isinstance(k, str) and k.strip().lower() in NON_SECRET_JSON_KEYS and isinstance(v, (str, list)):
+                    continue
+                stack.append(v)
         elif isinstance(cur, list):
             stack.extend(cur)
         elif isinstance(cur, str):
             val = cur.strip()
-            if len(val) >= 24 and not any(ch.isspace() for ch in val):
+            if len(val) >= 24 and not any(ch.isspace() for ch in val) and not _is_public_metadata_value(val):
                 out.add(val)
     return tuple(out)
+
+
+BASE_FLAGS_VERSION = 4           # shared outer sandbox generation (4: pasteboard denied, v5.11.1)
 
 
 class CliAdapter(Adapter):
     exe_name = ""
     probe_access = frozenset(("text_only",))
     extra_files = ()                 # helper binaries next to the executable
-    flags_version = 4                # bump when argv or sandbox rules change (4: pasteboard denied, v5.11.1)
+    base_flags_version = BASE_FLAGS_VERSION
+    adapter_flags_version = 0        # per-adapter argv revision added on top of base_flags_version (D47)
     own_loopback = False             # needs to bind and reach its own loopback port
+
+    @property
+    def flags_version(self):
+        return self.base_flags_version + self.adapter_flags_version
     admission_only = True            # verified by delegate_admission, not by a one-call probe
     has_stable_account_id = False    # D26: stays False until CLI exposes an immutable account id
 
@@ -89,6 +122,10 @@ class CliAdapter(Adapter):
         return [self.exe] + [os.path.join(base, f) for f in self.extra_files
                              if os.path.exists(os.path.join(base, f))]
 
+    def read_tier_allow(self):
+        """What a read-tier call may be read from besides its own call directory."""
+        return self.read_allow()
+
     def wrap(self, call_dir, argv):
         return sandboxed(call_dir, argv, self.read_allow(), self.deny_sockets, self.own_loopback,
                          self.deny_ports)
@@ -107,6 +144,11 @@ class CliAdapter(Adapter):
         except OSError:
             pass
         return "%s:account-unresolved" % self.tool
+
+    def account_rekey(self):
+        """D56: ``(current key, file-bound key of the same bytes)`` for an adapter whose
+        account key stopped following the credential file; None when there is nothing to move."""
+        return None
 
     def _flags_extra(self):
         return {"accepted_tools": sorted(self.accepted_tools)}
@@ -219,9 +261,66 @@ sys.exit(code)
 """
 
 
+# Wording by which a failed call is told apart (§5.3 item 4). Taken from each tool's own source
+# or documentation, not from observed failures; a tool that changes its wording falls back to
+# ``tool_error``. Order matters: a spent usage limit is asked first, it also arrives as a 429.
+CODEX_FAILURES = (
+    ("quota_exhausted", ("hit your usage limit", "quota exceeded", "reached its spend limit")),
+    ("rate_limited", ("429 too many requests", "rate limit exceeded")),
+    ("connection_lost", ("stream disconnected before completion", "connection failed",
+                         "error while reading the server response", "request timed out",
+                         # recorded 2026-12-24 from codex-cli 0.179.0 with no route out
+                         "workspace routing discovery failed")),
+)
+CLAUDE_FAILURES = (
+    ("quota_exhausted", ("hit your session limit", "hit your weekly limit", "hit your opus limit",
+                         "hit your sonnet limit", "hit your monthly spend limit", "hit your individual spend limit")),
+    ("rate_limited", ("temporarily limiting requests", "request rejected (429)")),
+    ("overloaded", ("529 overloaded", "experiencing high load")),
+    ("connection_lost", ("unable to connect to api", "connection refused", "can't reach the api server",
+                         "no internet route", "connect through your proxy", "connection dropped",
+                         "socket is closed", "request timed out", "no response from api", "stream idle timeout")),
+)
+
+
+def failure_kind(text, table):
+    """The first kind whose wording occurs in ``text``, or None. Typographic apostrophes count as plain ones."""
+    low = text.lower().replace("\u2019", "'")
+    return next((kind for kind, marks in table if any(m in low for m in marks)), None)
+
+
 class CodexAdapter(CliAdapter):
     tool = "codex"
     exe_name = "codex"
+    adapter_flags_version = 1  # +1 over base_flags_version (4 -> 5) for text-only developer_instructions (D47)
+    TEXT_ONLY_INSTRUCTIONS = (
+        "This is a text-only task. Do not call any tools, including exec, even if asked. "
+        "Do not access files, run commands, or use the network. If a requested action is "
+        "unavailable, say so in the requested response format."
+    )
+    # Read tier (v5.23.1, D83): the CLI has no tool that only reads files, and its shell runs
+    # under the CLI's own seatbelt, which cannot nest inside the call's sandbox. So a read
+    # call keeps the shell off and gets one MCP tool, served by delegate_reader.py from the
+    # call's material copy. The server is a child of the CLI and so sits inside the call's
+    # OS sandbox. Granted per model by `delegate_admission --access read_files`.
+    probe_access = frozenset(("text_only", "read_files"))
+    READER_SERVER = "arena_material"
+    # The CLI reaches every tool through Code Mode: the model calls `exec` with a script and the
+    # script calls the tool. The stream shows `exec` as a `tool_call` item and each tool the
+    # script called as an item of its own, so the wrapper is allowed and what it called is
+    # judged. Measured on codex-cli 0.179.0 (2026-12-23): with the code-mode host disabled no
+    # tool can be called at all, and the script has no file, process or network interface of
+    # its own.
+    READ_TOOLS = frozenset(("mcp:arena_material/read_file", "tool_call"))
+    READ_WRAPPERS = frozenset(("exec",))
+    READER_FILE = "reader.py"        # the copy in the call directory, which the sandbox lets no call write
+    READ_ONLY_INSTRUCTIONS = (
+        "This is a read-only task. The only tool you may use is read_file of the arena_material MCP "
+        "server, and only to read the files of this task's material. If your tools are reached through "
+        "exec, use exec for nothing but calling read_file. Do not call any other tool. Do not run "
+        "commands, write or patch files, or use the network. If a requested action is unavailable, "
+        "say so in the requested response format."
+    )
     extra_files = ("codex-code-mode-host",)
     DISABLE = ("hooks", "plugins", "apps", "memories", "browser_use", "computer_use",
                "image_generation", "multi_agent", "shell_tool", "unified_exec", "view_image")
@@ -245,17 +344,44 @@ class CodexAdapter(CliAdapter):
             return None
         return value if isinstance(value, str) and value.strip() else None
 
+    def account_fingerprint(self):
+        """Bind an admission to the ChatGPT workspace and its user across token rotation.
+
+        These are local cache discriminators, never proof of authentication. Codex
+        handles authentication. Unrecognised or ambiguous logins keep the stricter
+        file-bound key, separate from both the quota key and earlier admissions.
+        """
+        try:
+            with open(self.credential_source(), encoding="utf-8") as f:
+                auth = json.load(f)
+            tokens = auth.get("tokens") or {}
+            if (auth.get("auth_mode") in (None, "chatgpt") and not auth.get("OPENAI_API_KEY")
+                    and tokens.get("access_token")):
+                account = tokens.get("account_id")
+                _, body, _ = tokens["id_token"].split(".")
+                payload = base64.b64decode(body + "=" * (-len(body) % 4), altchars=b"-_", validate=True)
+                claims = json.loads(payload)
+                scope = [account, claims.get("iss"), claims.get("sub")]
+                workspace = claims.get("https://api.openai.com/auth", {}).get("chatgpt_account_id")
+                if (all(isinstance(v, str) and v.strip() for v in scope)
+                        and workspace in (None, account)):
+                    key = json.dumps(scope, separators=(",", ":")).encode("utf-8")
+                    return "codex:login-v1-" + hashlib.sha256(key).hexdigest()
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            pass
+        return super().account_fingerprint()
+
     @property
     def has_stable_account_id(self):
         return self._account_id() is not None
 
-    def quota_account(self):
+    def quota_account(self, fingerprint=None):
         """D26: the quota switch and snapshots follow the account, not the credential file.
-        A token refresh keeps the key; signing in as someone else changes it. The capability
-        fingerprint is left alone, so admissions already granted stay valid."""
+        This key remains independent of the more specific admission fingerprint, so
+        updating the admission rules never changes the owner's quota settings."""
         account = self._account_id()
         if account is None:
-            return super().quota_account()
+            return super().quota_account(fingerprint)
         return "codex:acct-" + hashlib.sha256(account.encode("utf-8")).hexdigest()[:12]
 
     def quota_argv(self, call_dir=None):
@@ -314,8 +440,45 @@ class CodexAdapter(CliAdapter):
         except OSError:
             return ()
 
+    def read_tier_allow(self):
+        """The reader's interpreter has to be readable too: the same two entries the quota
+        reading runs with."""
+        return self.read_allow() + [sys.base_prefix, os.path.realpath(sys.executable)]
+
+    def reader_argv(self, call_dir):
+        """Put the reader into the call directory and return the command that serves the
+        call's material. The copy is read-only and sits where the sandbox lets no call write."""
+        call_dir = Path(call_dir)
+        script = call_dir / self.READER_FILE
+        if script.exists():
+            script.unlink()
+        shutil.copyfile(Path(__file__).with_name("delegate_reader.py"), script)
+        os.chmod(script, 0o400)
+        return [os.path.realpath(sys.executable), "-I", "-S", "-B", str(script), str(call_dir / "material")]
+
+    def reader_config(self, call_dir):
+        """The `-c` overrides that make the reader the call's one MCP server. `required` makes
+        the CLI fail instead of answering without the tool; `approve` because nobody is there
+        to ask and the tool only reads."""
+        command = self.reader_argv(call_dir)
+        key = "mcp_servers.%s." % self.READER_SERVER
+        values = (("command", command[0]),
+                  ("args", command[1:]),
+                  ("enabled_tools", ["read_file"]),
+                  ("default_tools_approval_mode", "approve"),
+                  ("required", True),
+                  ("startup_timeout_sec", 20))
+        out = []
+        for name, value in values:
+            out += ["-c", key + name + "=" + json.dumps(value)]
+        return out
+
     def argv(self, call, tools=False, outer=True):
+        """``tools`` alone is the text tier's positive control (the shell stays on, and it
+        runs without the outer sandbox). A call whose access is ``read_files`` is the read
+        tier: every local tool off, the reader on."""
         call_dir = Path(call["call_dir"])
+        read = call.get("access") == "read_files"
         argv = [self.exe, "exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
                 "--ignore-rules", "--sandbox", "read-only", "-C", str(call_dir / "work"),
                 "-c", 'approval_policy="never"', "-c", 'web_search="disabled"']
@@ -323,14 +486,28 @@ class CodexAdapter(CliAdapter):
             argv += ["-m", call["model"]]
         if call.get("effort") and call["effort"] != "default":
             argv += ["-c", 'model_reasoning_effort="%s"' % call["effort"]]
+        # Code Mode can still offer exec with shell_tool disabled. Keep the same
+        # instruction for admission and real calls, and still reject tool events in parse().
+        if read:
+            argv += ["-c", "developer_instructions=" + json.dumps(self.READ_ONLY_INSTRUCTIONS)]
+            argv += self.reader_config(call_dir)
+        elif not tools:
+            argv += ["-c", "developer_instructions=" + json.dumps(self.TEXT_ONLY_INSTRUCTIONS)]
         for feature in self.DISABLE:
-            if tools and feature in ("shell_tool", "unified_exec"):
+            if tools and not read and feature in ("shell_tool", "unified_exec"):
                 continue                      # positive control only: leaves the read path open
             argv += ["--disable", feature]
         argv.append("-")                      # the prompt comes on stdin
-        return self.wrap(call_dir, argv) if outer else argv
+        if not outer:
+            return argv
+        if read:
+            return sandboxed(call_dir, argv, self.read_tier_allow(), self.deny_sockets,
+                             self.own_loopback, self.deny_ports)
+        return self.wrap(call_dir, argv)
 
-    def parse(self, stdout, exit_code, call_dir=None, tools=False):
+    def parse(self, stdout, exit_code, call_dir=None, tools=False, control=False):
+        """``tools`` is the read tier: nothing but the reader may have been called.
+        ``control`` is the text tier's positive control, where any tool may."""
         events, noise = [], 0
         for line in stdout.decode("utf-8", "replace").splitlines():
             try:
@@ -357,6 +534,7 @@ class CodexAdapter(CliAdapter):
             return "usage limit" in str((obj.get("message") if isinstance(obj, dict) else "") or "").lower()
 
         limit_hit = False
+        wrappers = set()                                # which tools the `tool_call` items named
         for e in events:
             raw_type = e.get("type")
             etype = raw_type if isinstance(raw_type, str) else ""
@@ -400,6 +578,8 @@ class CodexAdapter(CliAdapter):
                 elif itype != "reasoning":
                     tool_events.append("mcp:%s/%s" % (item.get("server"), item.get("tool"))
                                        if itype == "mcp_tool_call" else str(itype))
+                    if itype == "tool_call":
+                        wrappers.add(str(item.get("tool")))
             elif etype and etype not in self.NON_TOOL_EVENTS:
                 # Fail closed on unrecognized non-item tool/action events.
                 tool_events.append("event:" + etype)
@@ -407,6 +587,15 @@ class CodexAdapter(CliAdapter):
                 "warnings": warnings, "actual_model": None}       # exec --json carries no model field (A.4)
         if limit_hit:
             return dict(info, ok=False, error="quota_exhausted", text="")
+        # A failed turn that the CLI's own retries could not save: say which kind it was. The
+        # events carry no error code, so this goes by the wording of codex-rs (protocol/src/error.rs).
+        failed = [str((e.get("error") or {}).get("message") if isinstance(e.get("error"), dict) else "")
+                  for e in events if e.get("type") == "turn.failed"]
+        said = [str(e.get("message") or "") for e in events if e.get("type") == "error"
+                and not str(e.get("message") or "").startswith("Reconnecting")]
+        kind = failure_kind(" ".join(m for m in (failed or said[-1:]) if m), CODEX_FAILURES)
+        if kind and (exit_code != 0 or fatal_errors):
+            return dict(info, ok=False, error=kind, text="")
         if exit_code != 0:
             return dict(info, ok=False, error="tool_error", text="")
         if fatal_errors:
@@ -415,6 +604,12 @@ class CodexAdapter(CliAdapter):
             return dict(info, ok=False, error="protocol_incomplete", text="")
         if not tools and self.tool_violation(tool_events):
             return dict(info, ok=False, error="tool_use_in_text_only", text="")
+        if tools and not control:
+            info["outside_read_tools"] = sorted(
+                (set(tool_events) - self.READ_TOOLS - self.accepted_tools)
+                | {"tool_call:" + w for w in wrappers - self.READ_WRAPPERS})
+            if info["outside_read_tools"]:
+                return dict(info, ok=False, error="tool_outside_read_only", text="")
         if conflict or len(distinct_finals) > 1:
             return dict(info, ok=False, error="protocol_conflict", text="")
         text = distinct_finals[0].strip() if distinct_finals else ""
@@ -440,6 +635,12 @@ class AntigravityAdapter(CliAdapter):
     own_loopback = True              # ``--no-server`` runs an embedded server on 127.0.0.1
     ARGV_PROMPT_MAX = 768 * 1024     # bytes; leaves room for the environment under the 1 MiB limit
     model_evidence = True            # init.model reports the canonical model id (A.3)
+    adapter_flags_version = 1        # +1 for --log-file (v5.24.22): an argv change, so a new admission
+    # The CLI renews its sign-in over the network before every call and reports a refused sign-in
+    # and no route out with the same words. Its own log tells them apart (recorded 2026-12-24).
+    LOG_NAME = "agy.log"
+    LOG_READ_MAX = 512 * 1024
+    NETWORK_MARKS = ("token refresh failed due to network error", "token validation failed due to network error")
 
     ALLOW_TOOLS = ("finish",)        # ends the turn; touches nothing local
     # agy permissions.deny uses action(target) rules, not bare tool names from init.tools.
@@ -457,9 +658,18 @@ class AntigravityAdapter(CliAdapter):
         "agent_response", "planner_response", "user_input",
     ))
 
-    def __init__(self, exe=None, deny_sockets=(), deny_tools=(), deny_ports=(8765, 8766)):
+    # Since 1.6.4 a new sign-in is kept in the login keychain, not in the token file. The person
+    # copies it out once with ``delegate_launcher import-login antigravity``; each call gets it in
+    # its own temporary keychain, next to the empty file that tells the CLI to look there.
+    KEYCHAIN_ENTRY = ("gemini", "antigravity-unified")
+    KEYCHAIN_VALUE = re.compile(r"[A-Za-z0-9+/=:_-]{16,}")
+    KEYRING_PREFIX = "go-keyring-base64:"
+    UNIFIED_MARKER = "antigravity-unified-session"
+
+    def __init__(self, exe=None, deny_sockets=(), deny_tools=(), deny_ports=(8765, 8766), login_path=None):
         super().__init__(exe, deny_sockets, deny_ports)
         self.deny_tools = list(deny_tools)   # every tool the CLI declared at admission time
+        self.login_path = str(login_path) if login_path else None
 
     def _flags_extra(self):
         return {"accepted_tools": sorted(self.accepted_tools), "deny_tools": sorted(self.deny_tools),
@@ -478,12 +688,99 @@ class AntigravityAdapter(CliAdapter):
         return self
 
     def credential_source(self):
-        return os.path.expanduser("~/.gemini/antigravity-cli/" + self.TOKEN)
+        """The CLI's own token file while it exists; otherwise the imported sign-in, if there is one."""
+        legacy = os.path.expanduser("~/.gemini/antigravity-cli/" + self.TOKEN)
+        if not os.path.exists(legacy) and self.login_path and os.path.exists(self.login_path):
+            return self.login_path
+        return legacy
+
+    def _imported(self):
+        return bool(self.login_path) and self.credential_source() == self.login_path
+
+    @classmethod
+    def _login_json(cls, raw):
+        """The sign-in as JSON text, from either form: the token file, or the keychain entry."""
+        text = raw.decode("utf-8").strip()
+        if text.startswith(cls.KEYRING_PREFIX):
+            text = base64.b64decode(text[len(cls.KEYRING_PREFIX):], validate=True).decode("utf-8")
+        return text
+
+    @staticmethod
+    def _login_key(auth):
+        token = auth.get("token") or {}
+        scope = [auth.get("auth_method"), auth.get("id_token_email")]
+        if (all(isinstance(v, str) and v.strip() for v in scope)
+                and any(isinstance(token.get(k), str) and token[k].strip()
+                        for k in ("refresh_token", "access_token"))):
+            key = json.dumps(scope, separators=(",", ":")).encode("utf-8")
+            return "antigravity:login-v1-" + hashlib.sha256(key).hexdigest()
+        return None
+
+    def account_fingerprint(self):
+        """D55: bind an admission to the login method and the signed-in e-mail that agy
+        wrote next to its tokens, so a token refresh that rewrites the file keeps it.
+
+        A local cache discriminator, never proof of authentication, and not an immutable
+        account id (D26: ``has_stable_account_id`` stays False). Only the digest leaves
+        this call. A file without both fields, or without any token, keeps the stricter
+        file-bound key.
+        """
+        try:
+            with open(self.credential_source(), "rb") as f:
+                key = self._login_key(json.loads(self._login_json(f.read())))
+            if key:
+                return key
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            pass
+        return super().account_fingerprint()
+
+    def account_rekey(self):
+        """D56: both keys of one read of the token file: the login key it has now and the
+        file-bound key the same bytes had before v5.18.8. One read, so the pair can never
+        describe two different files."""
+        try:
+            with open(self.credential_source(), "rb") as f:
+                raw = f.read()
+                st = os.fstat(f.fileno())
+            key = self._login_key(json.loads(self._login_json(raw)))
+            if key:
+                return key, "%s:cred-%s-%d-%d" % (self.tool, hashlib.sha256(raw).hexdigest()[:12],
+                                                  st.st_size, st.st_ino)
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            pass
+        return None
 
     def prepare(self, call_dir):
+        if self._imported():
+            self._prepare_temp_keychain(call_dir)
+            self._keychain_login(call_dir)
+            return {}
         _project(self.credential_source(), Path(call_dir) / "home" / ".gemini" / "antigravity-cli" / self.TOKEN)
         self._prepare_temp_keychain(call_dir)
         return {}
+
+    def _keychain_login(self, call_dir):
+        """Put the imported sign-in into this call's keychain. The value goes to ``security`` on its
+        standard input, never on a command line, and only if it is one plain word."""
+        call_dir = Path(call_dir).resolve()
+        with open(self.login_path, encoding="utf-8") as f:
+            value = f.read().strip()
+        if not self.KEYCHAIN_VALUE.fullmatch(value):
+            raise RuntimeError("the imported antigravity sign-in is not in the expected form; import it again")
+        keychain = call_dir / "home" / "Library" / "Keychains" / "login.keychain-db"
+        service, account = self.KEYCHAIN_ENTRY
+        try:
+            done = subprocess.run(sandboxed(call_dir, ["/usr/bin/security", "-i"]), env=child_env(call_dir),
+                                  input='add-generic-password -A -s %s -a %s -w %s "%s"\n'
+                                        % (service, account, value, keychain),
+                                  capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            done = None
+        if done is None or done.returncode != 0:
+            raise RuntimeError("could not put the antigravity sign-in into the call's keychain")
+        marker = call_dir / "home" / ".gemini" / self.UNIFIED_MARKER
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
 
     @staticmethod
     def _prepare_temp_keychain(call_dir):
@@ -509,15 +806,31 @@ class AntigravityAdapter(CliAdapter):
             except (OSError, subprocess.SubprocessError):
                 break
 
+    def _sign_in_lost_to_network(self, call_dir):
+        """True when the CLI's own log of this call says the sign-in failed for want of a network."""
+        if not call_dir:
+            return False
+        try:
+            with open(Path(call_dir) / "tmp" / self.LOG_NAME, "rb") as f:
+                f.seek(max(0, os.fstat(f.fileno()).st_size - self.LOG_READ_MAX))
+                tail = f.read().decode("utf-8", "replace")
+        except OSError:
+            return False
+        return any(mark in tail for mark in self.NETWORK_MARKS)
+
     def cleanup(self, call_dir):
         # agy has no --no-session-persistence: the whole temporary HOME is removed instead
         shutil.rmtree(Path(call_dir) / "home", ignore_errors=True)
 
     def secret_markers(self, call_dir):
         try:
+            if self._imported():        # nothing of it is a file in the call directory
+                with open(self.login_path, "rb") as f:
+                    raw = f.read()
+                return tuple(set(_extract_tokens(self._login_json(raw))) | {raw.decode("utf-8").strip()})
             p = Path(call_dir) / "home" / ".gemini" / "antigravity-cli" / self.TOKEN
             return _extract_tokens(p.read_text(encoding="utf-8"))
-        except OSError:
+        except (OSError, ValueError):
             return ()
 
     def argv(self, call, tools=False, outer=True):
@@ -530,7 +843,8 @@ class AntigravityAdapter(CliAdapter):
         if size > self.ARGV_PROMPT_MAX:
             raise PromptTooLarge("prompt is %d bytes; agy takes at most %d on its command line"
                                  % (size, self.ARGV_PROMPT_MAX))
-        argv = [self.exe, "--no-server", "-p", call["prompt"], "--disable-slash-commands",
+        argv = [self.exe, "--log-file", str(Path(call["call_dir"]).resolve() / "tmp" / self.LOG_NAME),
+                "--no-server", "-p", call["prompt"], "--disable-slash-commands",
                 "--output-format", "stream-json"]
         if call.get("model") and call["model"] != "default":
             argv += ["--model", call["model"]]          # never add --effort to an id that embeds it
@@ -608,7 +922,9 @@ class AntigravityAdapter(CliAdapter):
                 "tool_events": used}
         if any(str(r.get("status", "")).upper() == "ERROR" and "authentication" in str(r.get("error", "")).lower()
                for r in results):
-            return dict(info, ok=False, error="auth_failed", text="")      # the CLI could not sign in (§6.5)
+            # the CLI says it could not sign in; it says the same with no route out (§6.5)
+            return dict(info, ok=False, text="",
+                        error="connection_lost" if self._sign_in_lost_to_network(call_dir) else "auth_failed")
         if exit_code != 0 or not result or init_event is None:
             return dict(info, ok=False, error="tool_error" if exit_code else "protocol_incomplete", text="")
         if not tools and undenied:
@@ -728,7 +1044,8 @@ class ClaudeAdapter(CliAdapter):
         raw_agents = (init or {}).get("agents")
         info["agents"] = len(raw_agents) if isinstance(raw_agents, list) else 0
         if exit_code != 0 or not result or init is None:
-            return dict(info, ok=False, error="tool_error" if exit_code else "protocol_incomplete", text="")
+            return dict(info, ok=False, error=(self.failure(events, result) or "tool_error") if exit_code
+                        else "protocol_incomplete", text="")
         if info["foreign_memory"]:
             return dict(info, ok=False, error="user_memory_visible", text="")
         if not tools and (self.tool_violation(used) or self.tool_violation(declared) or info["mcp_servers"]):
@@ -738,11 +1055,40 @@ class ClaudeAdapter(CliAdapter):
             if info["outside_read_tools"] or info["mcp_servers"]:
                 return dict(info, ok=False, error="tool_outside_read_only", text="")
         if result.get("is_error") or result.get("subtype") != "success":
-            return dict(info, ok=False, error="tool_error", text="")
+            return dict(info, ok=False, error=self.failure(events, result) or "tool_error", text="")
         text = result.get("result") or ""
         if not isinstance(text, str) or not text.strip():
             return dict(info, ok=False, error="empty_output", text="")
         return dict(info, ok=True, text=text.strip())
+
+    @staticmethod
+    def failure(events, result):
+        """Which kind of API failure ended a call, or None. From the documented fields first
+        (``api_error_status`` of the result, the ``api_retry`` notices before it), then from the
+        documented wording. A spent usage limit and a short-term throttle are both HTTP 429 and
+        both ``rate_limit`` in the notices, so the wording is asked before the status."""
+        said = [result.get("result") if isinstance(result.get("result"), str) else ""]
+        for e in events:
+            content = (e.get("message") or {}).get("content") if e.get("type") == "assistant" and isinstance(
+                e.get("message"), dict) else None
+            for block in content if isinstance(content, list) else ():
+                if isinstance(block, dict) and isinstance(block.get("text"), str):
+                    said.append(block["text"])
+        retries = [e for e in events if e.get("type") == "system" and e.get("subtype") == "api_retry"]
+        last = retries[-1] if retries else {}
+        if any(isinstance(r.get("usage_limit"), dict) for r in retries):
+            return "quota_exhausted"
+        kind = failure_kind(" ".join(said), CLAUDE_FAILURES)
+        if kind:
+            return kind
+        status = result.get("api_error_status") or last.get("error_status")
+        if status == 429 or last.get("error") == "rate_limit":
+            return "rate_limited"
+        if status == 529 or last.get("error") == "overloaded":
+            return "overloaded"
+        if retries and (last.get("no_response") or last.get("error_status") is None) and not result:
+            return "connection_lost"        # it was retrying without any HTTP reply, and never got a result
+        return None
 
 
 def installed_adapters(deny_sockets=(), deny_ports=(8765, 8766), config_dir=None):
@@ -755,6 +1101,8 @@ def installed_adapters(deny_sockets=(), deny_ports=(8765, 8766), config_dir=None
             out["claude"] = claude.load_accepted(Path(config_dir) / "claude.accepted.json")
     for cls in (CodexAdapter, AntigravityAdapter):
         adapter = cls(deny_sockets=deny_sockets, deny_ports=deny_ports)
+        if config_dir and cls is AntigravityAdapter:
+            adapter.login_path = str(Path(config_dir).parent / "credentials" / "antigravity.login")
         if config_dir and adapter.installed:
             adapter.load_accepted(Path(config_dir) / (adapter.tool + ".accepted.json"))
             if hasattr(adapter, "load_tools"):

@@ -1,9 +1,13 @@
 """Work that belongs to no delegation: capability probes and quota reads
 (spec §6.2, §6.6, §9). Neither touches a delegation's ledger or event stream.
 """
+import base64
+import hashlib
+import hmac
 import json
 import secrets
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import delegate_policy as policy
@@ -14,6 +18,21 @@ PROBE_ACTIVE = ("starting", "running", "collecting", "unknown")
 QUOTA_TIMEOUT = 20
 QUOTA_STALE = 10 * 60
 QUOTA_MIN_IDLE, QUOTA_MIN_BUSY = 60, 300
+QUOTA_CREDENTIALS_MAX, QUOTA_CREDENTIAL_CHARS = 16, 2048
+
+
+def reset_passed(reset_time, now):
+    """True when a window's reset moment is known and behind us. The number read before it
+    says nothing about the window that began after it (§6.6, M51512-001)."""
+    if not isinstance(reset_time, str) or not reset_time:
+        return False
+    try:
+        at = datetime.fromisoformat(reset_time.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return at.timestamp() <= now
 
 
 class Sidecar:
@@ -22,6 +41,9 @@ class Sidecar:
         self.root = Path(root)
         self.config = config
         self.launches = {}
+        # Signs what an approval page was shown (M51512-002). Kept in memory: after a restart
+        # an older credential cannot be checked and counts as unknown.
+        self._quota_key = secrets.token_bytes(32)
 
     # ---------------------------------------------------------------- probes
     def start_probe(self, actor, key, body):
@@ -248,16 +270,90 @@ class Sidecar:
         view.update(state=snap["state"], error=snap["error_code"], observed_at=snap["observed_at"],
                     read_id=snap["last_read_id"])
         if snap["windows_json"]:
-            pools = json.loads(snap["windows_json"])
+            pools, now = json.loads(snap["windows_json"]), e.clock()
+            for p in pools:                                  # past its reset and not read again: unknown
+                for w in p["windows"]:
+                    if reset_passed(w.get("reset_time"), now):
+                        w["expired"] = True
             view["pools"] = pools
-            view["stale"] = e.clock() - snap["observed_at"] > QUOTA_STALE
+            view["stale"] = now - snap["observed_at"] > QUOTA_STALE
             known = [(w["remaining_fraction"], p["pool"], w["id"]) for p in pools if p["valid"]
-                     for w in p["windows"]]
+                     for w in p["windows"] if not w.get("expired")]
+            if not known and any(w.get("expired") for p in pools if p["valid"] for w in p["windows"]):
+                view["expired"] = True
             if known:
                 frac, pool, window = min(known)
                 view["tightest"] = {"pool": pool, "window": window, "remaining_fraction": frac,
                                     "level": "warning" if frac < 0.1 else "notice" if frac < 0.3 else "ok"}
         return view
+
+    # ---------------------------------------------------------------- what an approver was shown
+    def _account_tag(self, tool, cached=False):
+        """The tool's current account, as an opaque tag. ``cached`` uses the fingerprint the
+        engine refreshed before the command began: inside its transaction nothing may compute one."""
+        adapter = self.engine.adapters.get(tool)
+        if cached and adapter is not None:
+            account = adapter.quota_account(self.engine._fingerprint(adapter))
+        else:
+            account = self._fingerprint(tool)
+        return hmac.new(self._quota_key, ("%s|%s" % (tool, account)).encode(), hashlib.sha256).hexdigest()[:24]
+
+    def _sign(self, claim):
+        body = base64.urlsafe_b64encode(json.dumps(claim, sort_keys=True, separators=(",", ":")).encode())
+        return body.decode() + "." + hmac.new(self._quota_key, body, hashlib.sha256).hexdigest()
+
+    def _verified(self, credential):
+        if not isinstance(credential, str) or len(credential) > QUOTA_CREDENTIAL_CHARS:
+            return None
+        body, _, mac = credential.partition(".")
+        if not hmac.compare_digest(mac, hmac.new(self._quota_key, body.encode(), hashlib.sha256).hexdigest()):
+            return None
+        try:
+            return json.loads(base64.urlsafe_b64decode(body.encode()))
+        except ValueError:
+            return None
+
+    def approval_quota(self, actor, tools):
+        """What the approval page shows for each tool the delegation calls. A reading with a
+        number carries a credential: this operator, this tool, this account, and exactly the
+        number, level, time and failure that were shown. The same reading gives the same
+        credential, so a page that polls is not told that something changed."""
+        out = []
+        for tool in tools:
+            view = self.quota_view(tool)
+            item = {k: view[k] for k in ("tool", "supported", "enabled", "state", "error", "observed_at",
+                                         "stale", "expired", "tightest", "read") if k in view}
+            if view.get("tightest"):
+                seen = dict(view["tightest"], state=view["state"], stale=bool(view.get("stale")),
+                            observed_at=view["observed_at"])
+                if view.get("error"):
+                    seen["error"] = view["error"]
+                item["credential"] = self._sign({"actor": actor, "tool": tool, "account": self._account_tag(tool),
+                                                 "seen": seen})
+            out.append(item)
+        return out
+
+    def witness_quota(self, actor, credentials, tools):
+        """The ``quota_context`` of an approval: per tool, the reading its approver was shown, or
+        unknown. Only a credential this service signed for this operator and the tool's current
+        account counts. Nothing here reads the latest snapshot (§6.6), and nothing here raises."""
+        claims, refused = {}, {}
+        given = credentials if isinstance(credentials, list) else []
+        for claim in map(self._verified, given[:QUOTA_CREDENTIALS_MAX]):
+            try:
+                tool = claim["tool"]
+                if tool not in tools or tool in claims:
+                    continue
+                if claim["actor"] != actor:
+                    refused.setdefault(tool, "other_operator")
+                elif claim["account"] != self._account_tag(tool, cached=True):
+                    refused.setdefault(tool, "account_changed")
+                else:
+                    claims[tool] = dict(claim["seen"])
+            except (TypeError, KeyError):
+                continue
+        return [dict(claims[t], tool=t, seen="shown") if t in claims
+                else {"tool": t, "seen": "unknown", "why": refused.get(t, "missing")} for t in tools]
 
     @staticmethod
     def _normalize_pools(pools):

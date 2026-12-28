@@ -31,8 +31,11 @@ from .delegate_store import Store, StoreError
 from .arena_delegate import Engine, display_title
 from .delegate_runner import FakeAdapter
 from .delegate_sidecar import Sidecar
+from .delegate_usage import HeaderUsage
 from . import delegate_admin as admin
+from . import delegate_admission as admission
 from . import delegate_trace as trace
+from . import delegate_docs as docs
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 STATIC_FILES = {
@@ -184,8 +187,11 @@ class ConfigStore:
             data = self._read()
         saved = data.get("roles") is not None
         roles = policy.normalize_roles(data["roles"]) if saved else policy.default_team()
+        customs = data.get("presets") if isinstance(data.get("presets"), dict) else {}
         return {"version": data.get("version", 0), "saved": saved, "roles": roles,
-                "quota": data.get("quota", {}), "presets": policy.builtin_presets(),
+                # the user's own presets follow the built-in ones, under a prefix no built-in key has
+                "quota": data.get("quota", {}),
+                "presets": dict(policy.builtin_presets(), **{"custom:" + k: v for k, v in sorted(customs.items())}),
                 "models": policy.model_catalog(arena_models()),
                 "verification": policy.verification_requirements(roles)}
 
@@ -199,8 +205,18 @@ class ConfigStore:
             except ApiError:
                 return False                # an unreadable file turns nothing on
 
-    def save(self, roles, expected_version, quota=None):
+    PRESETS_MAX = 12
+    PRESET_NAME_MAX = 40
+
+    def save(self, roles, expected_version, quota=None, preset=None):
+        """``preset`` is ``("save", name, roles)`` or ``("delete", name)``: a preset of the user's
+        own (P2). It holds values only, never slot ids, like the built-in ones (D24)."""
         snapshot = policy.normalize_roles(roles) if roles is not None else None
+        kept = None
+        if preset and preset[0] == "save":
+            team = policy.normalize_roles(preset[2])
+            kept = dict(team, Subagents=[{k: v for k, v in s.items() if k not in ("slot_id", "label")}
+                                         for s in team["Subagents"]])
         with self._lock:
             try:
                 data = self._read()
@@ -226,8 +242,18 @@ class ConfigStore:
                     switches[key] = True
                 else:
                     switches.pop(key, None)
+            customs = dict(data.get("presets")) if isinstance(data.get("presets"), dict) else {}
+            if preset and preset[0] == "save":
+                if preset[1] not in customs and len(customs) >= self.PRESETS_MAX:
+                    raise ApiError(422, "PRESET_LIMIT", "at most %d presets can be saved" % self.PRESETS_MAX)
+                customs[preset[1]] = kept
+            elif preset:
+                if preset[1] not in customs:
+                    raise ApiError(404, "NOT_FOUND", "no such preset")
+                del customs[preset[1]]
             data = {"version": data.get("version", 0) + 1,
-                    "roles": snapshot if snapshot is not None else data.get("roles"), "quota": switches}
+                    "roles": snapshot if snapshot is not None else data.get("roles"), "quota": switches,
+                    "presets": customs}
             tmp = self.path.with_suffix(".tmp")
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
@@ -240,8 +266,12 @@ class ConfigStore:
 
 # ---------------------------------------------------------------- application
 class App:
-    def __init__(self, data_root, port=DEFAULT_PORT, adapters=None, call_timeout=600):
+    def __init__(self, data_root, port=DEFAULT_PORT, adapters=None, call_timeout=600, readmit=True, review=False,
+                 coordination=False, require_admission=True):
         self.adapters = dict(adapters or {})
+        self.review = review                         # P2 acceptance; off unless started with --enable-review
+        self.coordination = coordination             # P2 coordination; off unless started with --enable-coordination
+        self.usage = HeaderUsage(self.adapters)      # header quota (D37): memory only, apart from §6.6
         self.call_timeout = call_timeout
         self.engine = None
         self.root = data_root if isinstance(data_root, DataRoot) else DataRoot(data_root)
@@ -253,6 +283,14 @@ class App:
         self.store = None
         self.sessions = SessionManager(self.boot_id)
         self.restart = threading.Event()              # set once a restart was accepted
+        self.require_admission = require_admission   # False: a tier nobody has checked may be launched (v5.25)
+        self.readmit = readmit                        # D38: re-check what a CLI update took away
+        self.readmission = {}                         # tool -> {state, from, to, models, ...}; memory only
+        self._readmit_thread = None
+        self._readmit_guard = threading.Lock()
+        self._readmit_busy = False                    # a thread is planning or running checks
+        self._readmit_more = None                     # D74: cause of a request that arrived meanwhile
+        self._readmit_tried = set()                   # (tool, version, exe, access, model) started in this run
         self.on_restart = None                        # main() wires this to its shutdown
         self.config = ConfigStore(self.root.config_path)
         self.httpd = None
@@ -285,16 +323,25 @@ class App:
             self._http_started = True
             threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
             self.stage = "recovering"
-            self.store = Store.open(self.root.db_path, target=1)
+            # P2 acceptance needs the second schema segment (cancel targets, edge waivers). It is
+            # installed only by a service started with reviews on; a P1 service reads such a
+            # database as it is and never looks at the added columns.
+            # Coordination keeps its rounds and suggestions in the same segment.
+            self.store = Store.open(self.root.db_path, target=2 if (self.review or self.coordination) else 1)
             self.engine = Engine(self.store, self.root.path / "runs", self.adapters, self.boot_id,
-                                 call_timeout=self.call_timeout)
+                                 call_timeout=self.call_timeout, review=self.review,
+                                 coordination=self.coordination,
+                                 require_admission=self.require_admission)
             self.sidecar = Sidecar(self.engine, self.root.path, self.config)
+            self.engine.quota_witness = self.sidecar.witness_quota
             self.sidecar.recover()
+            self._carry_over_admissions()
             admin.finish_deletions(self.engine)        # continue registered clean-ups first
             self.recovery = self.engine.recover()      # before any business request
             self.engine.tick_all()
             self.stage = "ready"
             self.ready = True
+            self._start_readmission()
         except (InstanceError, StoreError) as exc:
             # Stay up for diagnostics only; no business request is served.
             self._block(exc.code)
@@ -305,6 +352,118 @@ class App:
             self.log_error("startup")
             self._block("STARTUP_FAILED")
         return self
+
+    # -- admissions follow a changed account key (D56) --------------------
+    def _carry_over_admissions(self):
+        """Before the first capability check. Never fails the start: a tool whose rows
+        could not be carried is simply unadmitted, as it would be without this step."""
+        for tool, adapter in self.adapters.items():
+            try:
+                with self.engine.lock:
+                    written = admission.carry_over(self.store.conn, adapter)
+                if written:
+                    sys.stderr.write("[%s] carried %d admission rows of %s to its login-bound key\n" % (
+                        time.strftime("%Y-%m-%d %H:%M:%S"), written, tool))
+                    sys.stderr.flush()
+            except Exception:
+                self.log_error("admission carry-over")
+
+    # -- re-admission after a CLI update (D38) ---------------------------
+    _readmit_stop = False
+
+    def _start_readmission(self, cause="update"):
+        """A CLI that updated itself has no capability rows for its new build, so the team
+        cannot be used until the owner runs the admission again in a terminal. Do that
+        here, once per build and model, for exactly what the previous build was verified
+        for. Called when the service starts and, D74, whenever a team is saved: a team
+        may name a model nobody was using when the build changed. Planning never fails
+        the caller; the checks run on their own thread, one run at a time. A request
+        that arrives during a run is planned when that run ends."""
+        if not self.readmit or not self.ready:
+            return
+        with self._readmit_guard:
+            if self._readmit_busy:
+                self._readmit_more = cause
+                return
+            plans = self._plan_readmission(cause)
+            if not plans:
+                return
+            self._readmit_busy = True
+            self._readmit_thread = threading.Thread(target=self._readmit_loop, args=(plans,), daemon=True)
+            self._readmit_thread.start()
+
+    def _plan_readmission(self, cause):
+        plans = []
+        try:
+            team = self.config.get()["roles"]
+            for tool, adapter in self.adapters.items():
+                with self.engine.lock:
+                    plan = admission.readmit_plan(self.store.conn, adapter, team,
+                                                  self.root.path / "adapters" / (tool + ".accepted.json"))
+                if not plan:
+                    continue
+                # Checks that ended without a row (the CLI changed under them, or they broke)
+                # would otherwise start again with every save.
+                fp = adapter.fingerprint()
+                key = lambda access, m: (tool, fp["version"], fp["exe_fingerprint"], access, m)
+                plan["text_only"] = [m for m in plan["text_only"] if key("text_only", m) not in self._readmit_tried]
+                plan["read_files"] = [m for m in plan["read_files"] if m in plan["text_only"]]
+                if not plan["text_only"]:
+                    continue
+                self._readmit_tried.update(key("text_only", m) for m in plan["text_only"])
+                plans.append((adapter, plan))
+                self.readmission[tool] = {"state": "pending", "cause": cause, "from": plan["from"],
+                                          "to": plan["to"], "models": plan["text_only"], "granted": None,
+                                          "error": None}
+        except Exception:
+            self.log_error("readmission plan")
+        return plans
+
+    def _readmit_loop(self, plans):
+        while True:
+            try:
+                self._run_readmission(plans)
+            except Exception:
+                self.log_error("readmission run")
+            with self._readmit_guard:
+                cause, self._readmit_more = self._readmit_more, None
+                plans = self._plan_readmission(cause) if cause and not self._readmit_stop else []
+                if not plans:
+                    self._readmit_busy = False
+                    return
+
+    def _run_readmission(self, plans):
+        for adapter, plan in plans:
+            view = self.readmission[adapter.tool]
+            if self._readmit_stop:
+                view.update(state="failed", error="stopped")
+                continue
+            view["state"] = "running"
+            def settle(tool=adapter.tool, models=tuple(plan["text_only"])):
+                if self._readmit_stop:
+                    return
+                try:
+                    self.engine.refresh_fingerprints([tool])
+                    for model in models:               # D74: other models of the tool were not checked
+                        for access in ("text_only", "read_files"):
+                            self.engine.clear_stale_capability(tool, access, model)
+                    self.engine.tick_all()             # calls that waited on this capability
+                except Exception:
+                    self.log_error("readmission tick")
+            try:
+                granted = admission.readmit(self.root.path, self.root.db_path, adapter, plan,
+                                            log=lambda *_a, **_k: None, after_text=settle)
+                missing = [m for m in plan["text_only"] if m not in granted["text_only"]]
+                view.update(state="failed" if missing else "done", granted=granted,
+                            error="checks_failed" if missing else None)
+            except admission.AdmissionChanged:
+                view.update(state="failed", error="changed_during_checks")
+            except Exception:
+                self.log_error("readmission %s" % adapter.tool)
+                view.update(state="failed", error="internal")
+            if self._readmit_stop:
+                return
+            settle()
 
     def _block(self, code):
         if self.httpd and not getattr(self, "_http_started", False):
@@ -325,6 +484,7 @@ class App:
     def stop(self):
         self.ready = False
         self.stage = "stopping"
+        self._readmit_stop = True                     # no further tool or tier is started
         if self.engine:
             with self.engine.lock:                    # under the lock every launch is registered under
                 self.engine.closed = True             # prevent in-flight sidecar threads from sending GO (N-13)
@@ -356,42 +516,81 @@ class App:
         return {"http://" + h for h in self.allowed_hosts}
 
     # -- business views ---------------------------------------------------
-    def _admission_command(self, adapter, team):
+    def _admission_command(self, adapter, team, access="text_only"):
         """Terminal command that admits every team model of a real tool; None when
         the tool is probed from the page or the team does not use it. It names all
-        models and accepted tools, because a run replaces the accepted list."""
+        models and accepted tools, because a run replaces the accepted list.
+        For ``read_files`` (M5241-001) it names the models of the tool's Subagent slots,
+        the only roles that read files, and no accepted tools: a read-tier run leaves
+        that list alone. None when the tool declares no read tier."""
         if not getattr(adapter, "admission_only", False):
             return None
-        models = sorted({r["model"] for _, r in policy.iter_roles(team) if r["tool"] == adapter.tool})
+        read = access == "read_files"
+        if read and "read_files" not in adapter.probe_access:
+            return None
+        models = sorted({r["model"] for path, r in policy.iter_roles(team) if r["tool"] == adapter.tool
+                         and (not read or path.startswith("Subagents"))})
         if not models:
             return None
-        argv = [sys.executable, "-m", "delegate.delegate_admission", "--data-root", str(self.root.path),
+        argv = [sys.executable, "-B", "-m", "delegate.delegate_admission", "--data-root", str(self.root.path),
                 "--tool", adapter.tool, "--models", ",".join(models)]
-        if adapter.accepted_tools:
+        if read:
+            argv += ["--access", "read_files"]
+        elif adapter.accepted_tools:
             argv += ["--accept-tools", ",".join(sorted(adapter.accepted_tools))]
         return "cd %s && %s" % (shlex.quote(str(Path(__file__).resolve().parent.parent)), shlex.join(argv))
 
+    def approval_quota(self, actor, did):
+        """The quota reading of each tool a plan waiting for approval would call, with the
+        credential the approval hands back (§6.6, M51512-002). Its own route and not part of
+        the snapshot: reading the account key can mean computing a fingerprint, which the
+        snapshot, read under the engine lock by every open page, must never wait for."""
+        with self.engine.lock:
+            row = self.engine._row(did)
+            tools = self.engine.called_tools(row) if row["status"] == "awaiting_approval" else []
+        return {"quota_views": self.sidecar.approval_quota(actor, tools)}
+
     def capabilities(self):
+        # Use current credentials for both the tool list and the team's readiness,
+        # even if the login changed since the last preflight.
+        self.engine.refresh_fingerprints()
         team = self.config.get()["roles"]
         tools = []
         for t in policy.KNOWN_TOOLS:
             a = self.adapters.get(t)
             granted = set()
             if a:
-                fp = a.fingerprint()
+                fp = self.engine._fingerprint(a)
+                team_models = {r["model"] for _, r in policy.iter_roles(team) if r["tool"] == t}
+                team_hashes = {policy.digest({"model": m}) for m in team_models}
                 with self.engine.lock:
-                    stale_access = {r[0] for r in self.store.conn.execute(
-                        "SELECT DISTINCT access FROM delegate_capabilities WHERE tool=? AND version=? AND "
-                        "exe_fingerprint=? AND flags_hash=? AND config_fingerprint=? AND state='stale'",
-                        (t, fp["version"], fp["exe_fingerprint"], fp["flags_hash"], fp["config_fingerprint"]))}
-                    stale_access |= {acc for (st_t, acc, _m) in self.engine.stale_caps if st_t == t}
-                    granted = set(a.verified) - stale_access
+                    rows = self.store.conn.execute(
+                        "SELECT access, model_scope_hash, state FROM delegate_capabilities WHERE tool=? AND "
+                        "version=? AND exe_fingerprint=? AND flags_hash=? AND config_fingerprint=?",
+                        (t, fp["version"], fp["exe_fingerprint"], fp["flags_hash"],
+                         fp["config_fingerprint"])).fetchall()
+                    verified_by_acc = {}
+                    stale_by_acc = {}
+                    for r in rows:
+                        if r["state"] == "verified":
+                            verified_by_acc.setdefault(r["access"], set()).add(r["model_scope_hash"])
+                        elif r["state"] == "stale":
+                            stale_by_acc.setdefault(r["access"], set()).add(r["model_scope_hash"])
+                    for (st_t, acc, st_m) in self.engine.stale_caps:
+                        if st_t == t:
+                            mhash = policy.digest({"model": st_m})
+                            if mhash not in verified_by_acc.get(acc, ()):
+                                stale_by_acc.setdefault(acc, set()).add(mhash)
+                    for acc in a.verified:
+                        if team_hashes:
+                            if any(h not in stale_by_acc.get(acc, ()) for h in team_hashes):
+                                granted.add(acc)
+                        elif not stale_by_acc.get(acc):
+                            granted.add(acc)
                     if a.probe_access:
-                        granted |= ({r[0] for r in self.store.conn.execute(
-                            "SELECT DISTINCT access FROM delegate_capabilities WHERE tool=? AND version=? AND "
-                            "exe_fingerprint=? AND flags_hash=? AND config_fingerprint=? AND state='verified'",
-                            (t, fp["version"], fp["exe_fingerprint"], fp["flags_hash"], fp["config_fingerprint"]))}
-                            - stale_access)
+                        for acc, vhashes in verified_by_acc.items():
+                            if vhashes - stale_by_acc.get(acc, set()):
+                                granted.add(acc)
             tools.append({"tool": t, "formal": t in policy.FORMAL_TOOLS,
                           "state": "verified" if granted else "unverified",
                           "reason": None if granted else "adapter_not_admitted",
@@ -399,6 +598,8 @@ class App:
                           "probe_access": sorted(a.probe_access) if a else [],
                           "admission_only": bool(getattr(a, "admission_only", False)),
                           "admission_command": self._admission_command(a, team),
+                          "admission_command_read": self._admission_command(a, team, "read_files"),
+                          "readmission": self.readmission.get(t),
                           "quota": self.sidecar.quota_view(t),
                           "model_evidence": bool(a and a.model_evidence),
                           "test_only": bool(a and a.test_only)})
@@ -407,13 +608,25 @@ class App:
         unmet_copy = self.engine.unmet_capabilities(team, "off", "copy")
         unmet_text = self.engine.unmet_capabilities(team, "off", "text")
         modes = [m for m, u in (("copy", unmet_copy), ("text", unmet_text)) if not u]
+        unverified = {m: self.engine.unverified_capabilities(team, "off", m) for m in ("copy", "text")}
         return {"phase": PHASE, "spec_version": SPEC_VERSION, "tools": tools,
                 "test_mode": any(a.test_only for a in self.adapters.values()),
                 "can_create": bool(modes), "read_modes": modes, "unmet": unmet_text,
                 # ``unmet`` is the text mode only (it decides can_create). The matrix on the
                 # settings page needs to know what each mode still lacks.
                 "unmet_by_mode": {"copy": unmet_copy, "text": unmet_text},
-                "patterns": policy.pattern_catalog(PHASE, team),
+                # v5.25: what may run without a check on record. Empty when admission is required.
+                "require_admission": bool(self.require_admission),
+                "unverified": unverified["text"], "unverified_by_mode": unverified,
+                "patterns": policy.pattern_catalog(PHASE, team, coordination=bool(self.coordination),
+                                                   offered=self.engine.offered_patterns()),
+                # P2 acceptance is offered only by a service started with --enable-review
+                "review_modes": ["off", "writes_only", "strict"] if self.review else ["off"],
+                # P2 coordination can be switched on at approval only by a service started with --enable-coordination
+                "coordination": bool(self.coordination),
+                # v6.3: a plan can say whether tasks may be added later and how many. The page asks
+                # before sending the two keys, since a service older than this refuses them.
+                "append_settings": bool(self.coordination),
                 "concurrency": {"limit": 4, "active": active}}
 
     def delegations(self, query):
@@ -546,7 +759,7 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(30)
 
-    def _send(self, status, body, content_type="application/json; charset=utf-8", close=False):
+    def _send(self, status, body, content_type="application/json; charset=utf-8", close=False, csp=None):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
         self._headers_sent = True
         self.send_response(status)
@@ -555,7 +768,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", csp or CSP)
         self.send_header("X-Frame-Options", "DENY")
         if close or self.close_connection:
             self.send_header("Connection", "close")
@@ -658,16 +871,27 @@ class Handler(BaseHTTPRequestHandler):
             if name not in STATIC_FILES:
                 raise ApiError(404, "NOT_FOUND", "no such file")
             return self._send(200, (STATIC_DIR / name).read_bytes(), STATIC_FILES[name])
+        if path == "/api/docs":              # public: which local documents the header may link to
+            return self._send(200, {"docs": docs.index()})
+        if path.startswith("/docs/"):        # public, read-only, with a policy of its own (delegate_docs)
+            found = docs.resolve(path[len("/docs/"):])
+            if not found:
+                raise ApiError(404, "NOT_FOUND", "no such file")
+            body = found[0].read_bytes()
+            return self._send(200, body, found[1],
+                              csp=docs.policy(body if found[1].startswith("text/html") else None))
         if path == "/api/status":            # public: startup stage only, no business data
             status = {"stage": app.stage, "ready": app.ready, "boot": app.boot_id}
             if app.error:                    # why it is blocked; a code only, never a path or a message
                 status["error"] = app.error
             return self._send(200, status)
-        self._require_session()
+        actor = self._require_session()
         if path == "/api/delegate/capabilities":
             return self._send(200, app.capabilities())
         if path == "/api/delegate/config":
             return self._send(200, app.config.get())
+        if path == "/api/delegate/usage":
+            return self._send(200, app.usage.read(force=query.get("refresh") == "1"))
         if path == "/api/delegations":
             return self._send(200, app.delegations(query))
         if path == "/api/delegate/probes":
@@ -684,6 +908,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, admin.delete_preview(app.engine, did, query.get("mode", "purge_files")))
         if did and rest == []:
             return self._send(200, app.engine.snapshot(did))
+        if did and rest == ["quota"]:
+            return self._send(200, app.approval_quota(actor, did))
+        if did and rest == ["coordination"]:
+            return self._send(200, app.engine.coordination_log(did, query.get("after"), query.get("limit", 20)))
         if len(parts) == 5 and parts[:4] == ["", "api", "delegate", "stream"] and parts[4]:
             return self._stream(parts[4], query.get("after", ""))
         if did and len(rest) == 2 and rest[0] == "artifacts":
@@ -791,9 +1019,22 @@ class Handler(BaseHTTPRequestHandler):
                 if not q["enabled"]:
                     disable_tool = q["tool"]
             reset = body.get("reset") is True and version == 0      # start the file again from the default team
-            if "roles" not in body and quota is None and not reset:
+            preset = None
+            if "preset" in body:                      # {"action": "save" | "delete", "name": ..., "roles": ...}
+                p = body["preset"]
+                name = " ".join(p["name"].split()) if isinstance(p, dict) and isinstance(p.get("name"), str) else ""
+                if (not isinstance(p, dict) or p.get("action") not in ("save", "delete") or not name
+                        or len(name) > ConfigStore.PRESET_NAME_MAX or any(ord(ch) < 32 for ch in name)):
+                    raise ApiError(400, "BAD_REQUEST", "preset needs an action and a name of 1 to %d characters"
+                                   % ConfigStore.PRESET_NAME_MAX)
+                if p["action"] == "save" and not isinstance(p.get("roles"), dict):
+                    raise ApiError(400, "BAD_REQUEST", "a preset to save needs roles")
+                preset = ("save", name, p["roles"]) if p["action"] == "save" else ("delete", name)
+            if "roles" not in body and quota is None and not reset and preset is None:
                 raise ApiError(400, "BAD_REQUEST", "nothing to save")
-            saved = app.config.save(body.get("roles"), version, quota)
+            saved = app.config.save(body.get("roles"), version, quota, preset)
+            if "roles" in body or reset:
+                app._start_readmission("team")        # D74: the new team may name a model this build lacks
             if disable_tool:
                 app.sidecar.cancel_quota_read(disable_tool)
             return self._send(200, saved)
@@ -830,10 +1071,13 @@ class Handler(BaseHTTPRequestHandler):
                    ("interrupt",): engine.interrupt, ("resume",): engine.resume,
                    ("synthesize",): engine.synthesize, ("finish-failed",): engine.finish_failed,
                    ("retry-synthesis",): engine.retry_synthesis, ("budget",): engine.budget,
-                   ("rebind",): engine.rebind, ("title",): engine.rename}
-        if did and len(rest) == 3 and rest[0] == "task" and rest[2] in ("retry", "decide"):
+                   ("rebind",): engine.rebind, ("title",): engine.rename,
+                   ("coordination", "discard"): engine.coordination_discard}
+        task_actions = {"retry": engine.retry, "decide": engine.decide, "review-again": engine.review_again,
+                        "cancel": engine.cancel_task, "skip": engine.skip_task, "waive-edge": engine.waive_edge}
+        if did and len(rest) == 3 and rest[0] == "task" and rest[2] in task_actions:
             body["_key"] = key
-            status, out = (engine.decide if rest[2] == "decide" else engine.retry)(actor, did, rest[1], body)
+            status, out = task_actions[rest[2]](actor, did, rest[1], body)
             return self._send(status, out)
         if did and tuple(rest) in actions:
             body["_key"] = key
@@ -855,19 +1099,37 @@ def main(argv=None):
                         help="TEST ONLY: route the three formal tools to a scripted stand-in CLI. "
                              "No model is called and nothing it produces proves a real tool.")
     parser.add_argument("--fake-scenario", metavar="JSON", help="TEST ONLY: scenario file for --fake-cli")
+    parser.add_argument("--enable-review", action="store_true",
+                        help="EXPERIMENTAL: P2 acceptance (review policies strict and writes_only). "
+                             "Not release-gated; off unless given. Delegate.app gives it.")
+    parser.add_argument("--enable-coordination", action="store_true",
+                        help="EXPERIMENTAL: P2 dynamic coordination (the Orchestrator may be asked for advice "
+                             "while a delegation runs). Not release-gated; off unless given. Delegate.app gives it.")
+    parser.add_argument("--fake-unverified", action="store_true",
+                        help="with --fake-cli: start the stand-in tools with no admission on record")
+    parser.add_argument("--require-admission", action="store_true",
+                        help="refuse to launch a tool, model and tier that has no passed admission on record "
+                             "(the rule before v5.25). Off: such a tier runs and is shown as unchecked.")
+    parser.add_argument("--readmit", action="store_true",
+                        help="re-run the admission checks when a CLI was updated (D38); real model calls. "
+                             "Implied by --require-admission.")
+    parser.add_argument("--no-readmit", action="store_true",
+                        help="never re-run the admission checks by itself, also under --require-admission")
     args = parser.parse_args(argv)
     adapters = {}
     if args.fake_cli:
         command = [sys.executable, "-B", os.path.abspath(args.fake_cli)]
         if args.fake_scenario:
             command.append(os.path.abspath(args.fake_scenario))
-        adapters = {t: FakeAdapter(t, command) for t in policy.FORMAL_TOOLS}
+        adapters = {t: FakeAdapter(t, command, preverified=not args.fake_unverified) for t in policy.FORMAL_TOOLS}
     root = DataRoot(args.data_root or default_data_root())
     if not args.fake_cli:
         from .delegate_adapters import installed_adapters
         adapters = installed_adapters(deny_sockets=[root.path], deny_ports=[8765, args.port],
                                       config_dir=root.path / "adapters")
-    app = App(root, args.port, adapters=adapters)
+    app = App(root, args.port, adapters=adapters, readmit=(args.readmit or args.require_admission) and not args.no_readmit,
+              review=args.enable_review, coordination=args.enable_coordination,
+              require_admission=args.require_admission)
     try:
         app.start()
     except InstanceError as exc:
