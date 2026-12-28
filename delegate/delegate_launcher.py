@@ -9,10 +9,15 @@ business data and never sees a session token.
     python3 -m delegate.delegate_launcher --data-root DIR approve 123456
     python3 -m delegate.delegate_launcher --data-root DIR deny 123456
     python3 -m delegate.delegate_launcher --data-root DIR store-token claude
+    python3 -m delegate.delegate_launcher --data-root DIR import-login antigravity
 
 ``store-token`` asks for a token without echoing it and saves it with mode 0600
 under ``<data root>/credentials/``. The token is never printed or logged, and
 this command does not need a running service.
+
+``import-login`` copies a CLI's sign-in out of the macOS login keychain into the same
+folder, mode 0600. macOS asks the person to allow it. Run it again after signing in anew.
+Nothing of the entry is printed or logged.
 """
 import argparse
 import os
@@ -44,10 +49,42 @@ def store_token(root, tool):
     return 0
 
 
+# Where a CLI keeps its sign-in in the login keychain: (service, account). Seen 2026-12-25, agy 1.6.4.
+KEYCHAIN_LOGINS = {"antigravity": ("gemini", "antigravity-unified")}
+
+
+def import_login(root, tool, run=None):
+    import subprocess
+    if tool not in KEYCHAIN_LOGINS:
+        print("no keychain sign-in known for %r" % tool, file=sys.stderr)
+        return 2
+    service, account = KEYCHAIN_LOGINS[tool]
+    done = (run or subprocess.run)(["/usr/bin/security", "find-generic-password", "-s", service, "-a", account, "-w"],
+                                   capture_output=True)
+    try:
+        entry = (done.stdout or b"").decode("utf-8").strip()
+    except UnicodeDecodeError:
+        entry = ""
+    if done.returncode != 0 or not entry:
+        print("the login keychain gave no entry for service %r, account %r (exit %d). Sign in first "
+              "(for antigravity: agy login) and allow the access when macOS asks; nothing was saved"
+              % (service, account, done.returncode), file=sys.stderr)
+        return 1
+    data_root = DataRoot(root)
+    data_root.prepare()
+    folder = data_root.path / "credentials"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(folder, 0o700)
+    path = folder / (tool + ".login")
+    write_private(path, entry)
+    print("saved %d characters to %s (mode 0600)" % (len(entry), path))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="AI Arena Delegate launcher")
     parser.add_argument("--data-root", default=os.environ.get("DELEGATE_DATA_ROOT"))
-    parser.add_argument("op", choices=("status", "pending", "approve", "deny", "store-token"))
+    parser.add_argument("op", choices=("status", "pending", "approve", "deny", "store-token", "import-login"))
     parser.add_argument("request_id", nargs="?")
     args = parser.parse_args(argv)
     root = args.data_root or default_data_root()
@@ -55,6 +92,10 @@ def main(argv=None):
         if not args.request_id:
             parser.error("store-token needs a tool name, e.g. claude")
         return store_token(root, args.request_id)
+    if args.op == "import-login":
+        if not args.request_id:
+            parser.error("import-login needs a tool name, e.g. antigravity")
+        return import_login(root, args.request_id)
     message = {"op": args.op}
     if args.op in ("approve", "deny"):
         if not args.request_id:

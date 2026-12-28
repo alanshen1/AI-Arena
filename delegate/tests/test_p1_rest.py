@@ -87,7 +87,7 @@ def test_purge_files_keeps_the_report_and_marks_the_rest_gone():
         assert status == 200 and again["state"] == "done"                 # same key after the files are gone
         assert not (run_dir / "view").exists() and not (run_dir / "calls").exists()
         gone = [a for a in pre["artifact_ids"]]
-        assert done["final_artifact_id"] not in gone and len(gone) == 3
+        assert done["final_artifact_id"] not in gone and len(gone) == 8       # three results, five activity logs
         assert e.get(url(did, "/artifacts/" + gone[0]))[0] == 410
         assert "## 证据索引" in e.get(url(did, "/artifacts/" + done["final_artifact_id"]))[1]["text"]
         assert e.get(url(did))[1]["status"] == "done"
@@ -264,7 +264,7 @@ def test_quota_is_off_by_default_and_reads_no_material():
 
 def test_partial_and_broken_quota_never_show_as_zero_or_full():
     e = make({"quota": {"groups": [
-        {"name": "Good", "buckets": [{"id": "5h", "remaining_fraction": 0.4, "reset_time": "2026-12-19T18:00:00Z"}]},
+        {"name": "Good", "buckets": [{"id": "5h", "remaining_fraction": 0.4, "reset_time": "2099-12-19T18:00:00Z"}]},
         {"name": "Out of range", "buckets": [{"id": "5h", "remaining_fraction": 1.7, "reset_time": "x"}]},
         {"name": "No reset", "buckets": [{"id": "5h", "remaining_fraction": 0.5}]}]}})
     try:

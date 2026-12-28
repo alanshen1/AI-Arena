@@ -28,8 +28,8 @@ def test_every_call_profile_denies_the_pasteboard_and_the_flags_generation_moved
         assert profile.splitlines().index(RULE) > profile.splitlines().index("(allow default)")
     # A capability was granted for one generation of flags and sandbox rules. The rule is new,
     # so every tool's flags hash changes and what was verified before no longer matches.
-    for adapter in (claude(tmp_path), codex(), agy()):
-        assert adapter.fingerprint()["flags_hash"].startswith(adapter.tool + "-v4-"), adapter.fingerprint()
+    for adapter, generation in ((claude(tmp_path), 4), (codex(), 5), (agy(), 5)):
+        assert adapter.fingerprint()["flags_hash"].startswith(f"{adapter.tool}-v{generation}-"), adapter.fingerprint()
 
 
 @needs_seatbelt

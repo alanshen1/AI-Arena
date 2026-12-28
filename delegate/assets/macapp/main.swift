@@ -114,7 +114,16 @@ func loginEnvironment(_ note: (String) -> Void) -> [String: String] {
 
 // ---------------------------------------------------------------- app
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let project = Bundle.main.bundleURL.deletingLastPathComponent()
+    // A packaged app carries the service in Contents/Resources/delegate and runs that copy
+    // wherever the app is put. A development build has none and runs the delegate folder
+    // it sits next to.
+    let project: URL = {
+        if let bundled = Bundle.main.resourceURL, FileManager.default.fileExists(
+            atPath: bundled.appendingPathComponent("delegate/delegate_server.py").path) {
+            return bundled
+        }
+        return Bundle.main.bundleURL.deletingLastPathComponent()
+    }()
     // DELEGATE_LOG_PATH is for trying the app out without touching the real log.
     let logURL: URL = {
         if let path = ProcessInfo.processInfo.environment["DELEGATE_LOG_PATH"], !path.isEmpty {
@@ -181,13 +190,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if info == nil {
             guard FileManager.default.fileExists(
                 atPath: project.appendingPathComponent("delegate/delegate_server.py").path) else {
-                return fail("找不到 Delegate 服务", "请把 Delegate.app 和 delegate 文件夹放在同一个文件夹里。")
+                return fail("找不到 Delegate 服务",
+                            "应用包里没有服务，旁边也没有 delegate 文件夹。请重新安装 Delegate.app，"
+                            + "或把它和 delegate 文件夹放在同一个文件夹里。")
             }
             prepareLog()
+            note("服务目录：\(project.appendingPathComponent("delegate").path)")
             let env = loginEnvironment { self.note($0) }
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            p.arguments = ["python3", "-B", "-m", "delegate.delegate_server", "--data-root", root] + serverArgs
+            // Every pattern is offered, so both P2 switches are on (D96). The service itself
+            // keeps them off by default: started from a terminal without them it runs as P1.
+            p.arguments = ["python3", "-B", "-m", "delegate.delegate_server", "--data-root", root,
+                           "--enable-review", "--enable-coordination"] + serverArgs
             p.currentDirectoryURL = project
             p.environment = env
             p.standardInput = FileHandle.nullDevice

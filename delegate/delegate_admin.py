@@ -64,7 +64,9 @@ def clone(engine, did):
         return {"source_id": did, "goal": row["goal"], "success_criteria": scope.get("success_criteria", ""),
                 "cwd": row["cwd"], "roles": json.loads(row["roles_json"]), "pattern": row["pattern"],
                 "pattern_params": json.loads(row["pattern_params_json"]) if row["pattern_params_json"] else None,
-                "allow_repair": scope.get("allow_repair", False), "task_draft": tasks,
+                "read_mode": scope.get("read_mode", "copy"),
+                "allow_repair": scope.get("allow_repair", False),
+                "allow_questions": scope.get("allow_questions", True), "task_draft": tasks,
                 "note": "run preflight again; the old digest, authorization and budget do not carry over"}
 
 
@@ -81,9 +83,10 @@ def _targets(engine, row, mode):
         paths = ["."]
         ids = [a["id"] for a in arts]
     else:
-        paths = [p for p in ("view", "calls") if (run_dir / p).exists()]
+        paths = [p for p in ("view", "calls", "progress") if (run_dir / p).exists()]
         ids = [a["id"] for a in arts if a["id"] != keep]
-        paths += [a["relative_path"] for a in arts if a["id"] != keep]
+        paths += [a["relative_path"] for a in arts
+                  if a["id"] != keep and not a["relative_path"].startswith("progress/")]
     size = 0
     for p in paths:
         target = run_dir / p
@@ -130,15 +133,22 @@ def delete(engine, actor, did, body):
             "created_at) VALUES(?,?,?,?,?,?,'pending_files',?)",
             (dele, did, actor, key, mode, json.dumps(dict(targets, run_dir=rel_run)), engine.clock()))
         if mode == "delete_all":
-            # reverse dependency order; deferred keys are checked at commit
+            # reverse dependency order; deferred keys are checked at commit. The P2 tables come
+            # first: they refer to plans, tasks, attempts, calls and events, and exist only in
+            # a database a P2 service has opened.
+            present = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            for table in ("delegate_proposals", "delegate_coordination", "delegate_edge_waivers"):
+                if table in present:
+                    c.execute("DELETE FROM %s WHERE delegation_id=?" % table, (did,))
             for table in ("delegate_artifacts", "delegate_invocations", "delegate_attempts",
                           "delegate_tasks", "delegate_events", "delegate_plans"):
                 c.execute("DELETE FROM %s WHERE delegation_id=?" % table, (did,))
             c.execute("DELETE FROM delegations WHERE id=?", (did,))
         else:
             for aid in targets["artifact_ids"]:
-                c.execute("UPDATE delegate_artifacts SET purged_at=? WHERE delegation_id=? AND id=?",
-                          (engine.clock(), did, aid))
+                # a log still open belongs to a call whose exit is unconfirmed: it cannot be purged yet
+                c.execute("UPDATE delegate_artifacts SET purged_at=? WHERE delegation_id=? AND id=? "
+                          "AND state!='streaming'", (engine.clock(), did, aid))
         return 202, {"deletion_id": dele, "state": "pending_files", "mode": mode,
                      "bytes": targets["bytes"]}, None if mode == "delete_all" else did, []
     status, out = engine.command(actor, key, "delete", did, body, run)

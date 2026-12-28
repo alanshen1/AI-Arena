@@ -10,11 +10,12 @@ from .arena_delegate import _call_parse, err
 # No argv, stderr, raw event streams, account information or local paths on the wire.
 EVENT_FIELDS = {
     "phase": ("status", "phase", "reason"),
-    "plan": ("version", "tasks", "pattern"),
+    "plan": ("version", "tasks", "pattern", "approved", "quota_context"),
     "budget": ("used", "reserved", "call_limit"),
     "invocation": ("id", "state", "role", "slot_id"),
     "task_status": ("task_id", "status", "attempt", "reason", "slot_id"),
     "artifact": ("id", "kind", "bytes"),
+    "output_progress": ("invocation_id", "artifact_id", "published_bytes"),
     "final": ("outcome", "inputs", "gaps"),
     "role_rebound": ("role", "slot_id", "label", "from", "to"),
 }
@@ -23,7 +24,7 @@ MAX_CAPTURE = 16 * 1024 * 1024
 
 def _purged(conn, did):
     return bool(conn.execute(
-        "SELECT 1 FROM delegate_deletions WHERE delegation_id=? AND mode='purge_files' LIMIT 1",
+        "SELECT 1 FROM delegate_deletions WHERE delegation_id=? AND mode='purge_files' AND state='done' LIMIT 1",
         (did,)).fetchone())
 
 
@@ -47,7 +48,7 @@ def overview(engine, did):
         for inv in c.execute("""
             SELECT i.id, i.epoch, i.plan_version, i.role, i.purpose, i.slot_id, i.task_id,
                    i.attempt, i.tool, i.requested_model, i.actual_model, i.effort, i.state,
-                   i.launch_state, i.started_at, i.ended_at, i.exit_code, i.error_json,
+                   i.launch_state, i.started_at, i.ended_at, i.exit_code, i.error_json, i.result_json,
                    a.state AS attempt_state, f.id AS artifact_id
             FROM delegate_invocations i
             LEFT JOIN delegate_attempts a ON a.delegation_id=i.delegation_id
@@ -56,6 +57,9 @@ def overview(engine, did):
                  AND f.invocation_id=i.id AND f.kind IN ('result','report')
             WHERE i.delegation_id=? ORDER BY i.rowid""", (did,)):
             call = dict(inv)
+            verdict = json.loads(call.pop("result_json") or "{}")
+            if inv["purpose"] == "review":              # the verdict of this round, for the attempt history
+                call["decision"] = verdict.get("decision")
             index, slot = slots.get(inv["slot_id"], (None, {}))
             call["slot_index"] = index
             call["label"] = slot.get("label", inv["role"])

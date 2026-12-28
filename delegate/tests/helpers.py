@@ -4,13 +4,21 @@ Every test module imports from here, so no test module imports another one for
 its helpers. ``Env.close`` checks the engine invariants (``assert_invariants``)
 before it stops the service; a test that builds a broken state on purpose sets
 ``e.check = False``.
+
+A failing test leaves its scene behind: ``Env.close`` moves the temporary directory
+(database, call directories, starts.log) to ``KEEP_DIR`` instead of deleting it. When
+``Env.wait`` runs out of time it first writes ``live.txt`` there: the thread stacks and
+child processes of the moment, which the files alone cannot show afterwards.
 """
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -20,6 +28,35 @@ from delegate.delegate_runner import FakeAdapter
 from delegate.delegate_server import App, control_call
 
 FAKE = str(Path(__file__).resolve().parent / "fake_cli.py")
+KEEP_DIR = Path(os.environ.get("DELEGATE_TEST_KEEP_DIR") or Path(tempfile.gettempdir()) / "delegate-test-failures")
+
+
+# ---------------------------------------------------------------- the scene of a failure
+def _failing():
+    """Whether a failure is on its way out. True inside the ``finally`` of a failing test; a skip is no failure."""
+    kind = sys.exc_info()[0]
+    return kind is not None and kind.__name__ != "Skipped"
+
+
+def live_state():
+    """Every thread's stack and every process below this one, as text."""
+    names = {t.ident: t.name for t in threading.enumerate()}
+    out = ["pid %d  %s  python %s  load %s" % (os.getpid(), time.strftime("%F %T"), sys.version.split()[0],
+                                                " ".join("%.1f" % x for x in os.getloadavg()))]
+    for ident, frame in sys._current_frames().items():
+        out.append("\n--- thread %s\n%s" % (names.get(ident, ident), "".join(traceback.format_stack(frame))))
+    try:
+        text = subprocess.run(["ps", "-axo", "pid=,ppid=,stat=,etime=,command="], capture_output=True, text=True,
+                              errors="replace", timeout=10).stdout
+        rows, below, grown = [line.split(None, 4) for line in text.splitlines()], {str(os.getpid())}, True
+        while grown:
+            more = {r[0] for r in rows if len(r) > 1 and r[1] in below} - below
+            below, grown = below | more, bool(more)
+        out.append("--- child processes")
+        out += [" ".join(r) for r in rows if r and r[0] in below]
+    except (OSError, subprocess.SubprocessError) as exc:
+        out.append("--- child processes: unreadable, %r" % exc)
+    return "\n".join(out) + "\n"
 
 
 # ---------------------------------------------------------------- HTTP and session
@@ -101,7 +138,10 @@ def assert_invariants(engine):
 
 # ---------------------------------------------------------------- one service on a scripted CLI
 class Env:
-    def __init__(self, scenario=None, tools=("claude", "codex", "antigravity"), timeout=20):
+    def __init__(self, scenario=None, tools=("claude", "codex", "antigravity"), timeout=20, review=False,
+                 coordination=False):
+        self.review = review                 # P2 acceptance: off unless a test asks for it
+        self.coordination = coordination     # P2 coordination: likewise
         self.tmp = Path(tempfile.mkdtemp(prefix="dlg"))
         self.log = self.tmp / "starts.log"
         scenario = dict(scenario or {}, log=str(self.log))
@@ -117,21 +157,46 @@ class Env:
         self.adapters = {t: FakeAdapter(t, command) for t in tools}
         self.timeout = timeout
         self.check = True
-        self.app = App(self.tmp / "root", port=0, adapters=self.adapters, call_timeout=timeout).start()
+        self.failed = False                  # set when a wait ran out: keeps the scene even behind a fixture
+        self.kept = None                     # where the scene of a failure went
+        self.app = App(self.tmp / "root", port=0, adapters=self.adapters, call_timeout=timeout,
+                       review=review, coordination=coordination).start()
         self.token = login(self.app)[0]
         self.n = 0
 
     def close(self):
+        failed = self.failed or _failing()
         try:
             if self.check and self.app.ready and self.app.engine is not None:
                 assert_invariants(self.app.engine)
+        except BaseException:
+            failed = True
+            raise
         finally:
-            self.app.stop()
-            shutil.rmtree(self.tmp, ignore_errors=True)
+            try:
+                self.app.stop()
+            finally:
+                if failed:
+                    self._keep()
+                shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _keep(self):
+        """Move the scene out of the way of the clean-up. Never raises: the test's own failure is what matters."""
+        test = os.environ.get("PYTEST_CURRENT_TEST", "unknown").split("::")[-1].split(" ")[0]
+        name = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in test)[:80]
+        try:
+            KEEP_DIR.mkdir(parents=True, exist_ok=True)
+            target = KEEP_DIR / ("%s-%s-%s" % (time.strftime("%Y%m%d-%H%M%S"), name, self.tmp.name))
+            shutil.move(str(self.tmp), str(target))
+            self.kept = target
+            print("scene of the failure kept in %s" % target, file=sys.stderr)
+        except Exception as exc:
+            print("scene of the failure not kept: %r" % exc, file=sys.stderr)
 
     def restart(self):
         self.app.stop()
-        self.app = App(self.tmp / "root", port=0, adapters=self.adapters, call_timeout=self.timeout).start()
+        self.app = App(self.tmp / "root", port=0, adapters=self.adapters, call_timeout=self.timeout,
+                       review=self.review, coordination=self.coordination).start()
         self.token = login(self.app)[0]
 
     def post(self, path, body, key=None):
@@ -171,6 +236,12 @@ class Env:
             if snap["status"] in statuses:
                 return snap
             time.sleep(0.05)
+        self.failed = True
+        try:
+            (self.tmp / "live.txt").write_text("waiting for %s on %s, still %s\n%s" % (
+                statuses, did, snap["status"], live_state()), encoding="utf-8")
+        except Exception as exc:
+            print("live state not written: %r" % exc, file=sys.stderr)
         raise AssertionError("still %s: %s" % (snap["status"], snap.get("error")))
 
     def approve(self, snap, **changes):

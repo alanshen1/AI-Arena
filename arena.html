@@ -67,6 +67,8 @@ nav button.on{background:var(--solid);color:var(--ink);font-weight:600;box-shado
 .cap.mid b,.capw.mid b{color:var(--gold)}
 .cap.low b,.capw.low b{color:var(--bad)}
 .cap.stale{opacity:.6}
+.cap.out b{color:var(--bad)}
+.capo{line-height:1.6}
 .cappop{display:none;position:absolute;top:calc(100% + 6px);right:0;z-index:40;width:430px;max-width:92vw;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--solid);box-shadow:0 12px 32px -12px rgba(20,40,90,.35);font-size:12.5px;color:var(--muted);cursor:default}
 #caps:hover .cappop,#caps:focus-within .cappop{display:block}
 .caph{font-weight:600;color:var(--ink);margin-bottom:8px}
@@ -1174,6 +1176,7 @@ function laneHealthBadge(t){
 let USAGE={},usageBusy=false;
 const capLeft=u=>{const m=(u.windows||[]).filter(w=>w.main);return m.length?Math.min(...m.map(w=>w.left)):null};
 const capTone=n=>n<=10?' low':n<=25?' mid':'';
+const capOut=u=>u.error==='not_logged_in',CAP_LOGIN={claude:'claude auth login',codex:'codex login',antigravity:'agy login'};  // no login: say so instead of dropping the tool
 const capWin=(w,bare)=>T(w.key==='5h'?'cap.5h':'cap.week')+(w.name&&!bare?' · '+w.name:'');
 function capReset(w){
   if(w.resets_at){const d=new Date(w.resets_at*1000),same=d.toDateString()===new Date().toDateString();
@@ -1181,11 +1184,13 @@ function capReset(w){
   return w.resets?w.resets.replace(/\s*\([^)]*\)\s*$/,''):'';
 }
 function renderUsage(){
-  const el=$('#caps'),ts=Object.keys(USAGE).filter(t=>CFG.tools?.[t]&&capLeft(USAGE[t])!=null);
+  const el=$('#caps'),ts=Object.keys(USAGE).filter(t=>CFG.tools?.[t]&&(capOut(USAGE[t])||capLeft(USAGE[t])!=null));
   el.hidden=!ts.length;if(!ts.length)return;
   el.innerHTML=`<button type="button" class="capbtn" aria-label="${esc(T('cap.title'))}">`+ts.map(t=>{const n=capLeft(USAGE[t]);
+    if(capOut(USAGE[t]))return `<span class="cap out" style="--c:${esc(color(t))}">${glyph(markShape(t),15)}<b>${esc(T('cap.out'))}</b></span>`;
     return `<span class="cap${capTone(n)}${USAGE[t].stale?' stale':''}" style="--c:${esc(color(t))}">${glyph(markShape(t),15)}<b>${n}%</b></span>`}).join('')+
-  `</button><div class="cappop" role="tooltip"><div class="caph">${esc(T('cap.title'))}</div>`+ts.map(t=>
+  `</button><div class="cappop" role="tooltip"><div class="caph">${esc(T('cap.title'))}</div>`+ts.map(t=>capOut(USAGE[t])?
+    `<div class="capt" style="--c:${esc(color(t))}"><div class="capn">${glyph(markShape(t),14)}<b>${esc(tname(t))}</b><i>${esc(T('cap.out'))}</i></div><div class="capo">${esc(T(CAP_LOGIN[t]?'cap.outHint':'cap.outHint0',tname(t),CAP_LOGIN[t]))}</div></div>`:
     `<div class="capt" style="--c:${esc(color(t))}"><div class="capn">${glyph(markShape(t),14)}<b>${esc(tname(t))}</b>${USAGE[t].stale?`<i>${esc(T('cap.stale'))}</i>`:''}</div>`+
     USAGE[t].windows.map((w,i,a)=>{const r=capReset(w),grp=a.every(x=>x.name);  // every window named: names become sub-headings
       return (grp&&w.name!==a[i-1]?.name?`<div class="capg">${esc(w.name)}</div>`:'')+`<div class="capw${capTone(w.left)}"><span>${esc(capWin(w,grp))}</span><span class="capbar"><i style="width:${+w.left}%"></i></span><b>${+w.left}%</b><em>${r?esc(T('cap.resets',r)):''}</em></div>`}).join('')+'</div>').join('')+
@@ -1193,8 +1198,11 @@ function renderUsage(){
 }
 async function refreshUsage(force){
   if(usageBusy)return;usageBusy=true;$('#caps').classList.add('busy');
-  try{const d=await api('/api/usage'+(force?'?refresh=1':''));USAGE=d.tools||{};renderUsage()}catch(e){}
-  finally{usageBusy=false;$('#caps').classList.remove('busy')}
+  let more=false;
+  try{const d=await api('/api/usage'+(force?'?refresh=1':''));USAGE=d.tools||{};renderUsage();more=!!(d.pending&&d.pending.length)}catch(e){}
+  usageBusy=false;
+  if(more)setTimeout(()=>refreshUsage(false),600);  // slower tools are still being read: ask again for them
+  else $('#caps').classList.remove('busy');
 }
 $('#caps').addEventListener('click',e=>{if(e.target.closest('.capbtn'))refreshUsage(true)});
 setInterval(()=>{if(!document.hidden)refreshUsage(false)},180000);

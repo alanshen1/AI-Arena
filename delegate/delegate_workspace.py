@@ -13,9 +13,9 @@ from pathlib import Path
 
 from .delegate_policy import PolicyError, digest
 
-MAX_FILE_BYTES = 1024 * 1024
-MAX_FILES = 5000
-MAX_TOTAL_BYTES = 64 * 1024 * 1024
+MAX_FILE_BYTES = 4 * 1024 * 1024
+MAX_FILES = 20000
+MAX_TOTAL_BYTES = 256 * 1024 * 1024
 CREDENTIAL_PATTERNS = (
     ".env*", "*.pem", "*.key", "*.token", "*.p12", "*.pfx", "*.jks", "*.keystore",
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
@@ -185,8 +185,33 @@ def _check_overlaps(root, data_root):
                           details={"field": "cwd"})
 
 
-def _classify_file(root, rel):
-    """Return (reason_or_None, resolved_path_or_None, stat_or_None) for one candidate path."""
+def _content_reason(path):
+    """Why a file's bytes cannot go out as text, or None when all of it is UTF-8 text.
+    The whole file is read (it is at most MAX_FILE_BYTES). Sampling the head let a scanned
+    PDF through whose first NUL byte sat past 8 KiB (V329); files in another encoding
+    reached the calls as replacement characters (V330)."""
+    with open(path, "rb") as f:
+        data = f.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:                       # grew since it was measured
+        return "too_large"
+    if b"\0" in data:
+        return "binary"
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return "not_utf8"
+    return None
+
+
+def _fits(count, total, size):
+    """Whether one more file of `size` bytes stays inside the manifest limits (D58)."""
+    return count + 1 <= MAX_FILES and total + size <= MAX_TOTAL_BYTES
+
+
+def _classify_file(root, rel, fits=None):
+    """Return (reason_or_None, resolved_path_or_None, stat_or_None) for one candidate path.
+    `fits(size)` is asked before the content is read, so a file the manifest has no room
+    for is excluded as `over_budget` without reading it."""
     path = root / rel
     try:
         st = path.lstat()
@@ -209,9 +234,11 @@ def _classify_file(root, rel):
             return "not_regular", None, None
         if st.st_size > MAX_FILE_BYTES:
             return "too_large", None, None
-        with open(resolved, "rb") as f:
-            if b"\0" in f.read(8192):
-                return "binary", None, None
+        if fits is not None and not fits(st.st_size):
+            return "over_budget", None, None
+        reason = _content_reason(resolved)
+        if reason:
+            return reason, None, None
         return None, resolved, st
     except OSError:
         return "unreadable", None, None
@@ -229,20 +256,48 @@ def scan(cwd, data_root):
     root = root.resolve()
     _check_overlaps(root, data_root)
     files, excluded, total = [], [], 0
+    # D58: candidates come in path order and each one is taken if it still fits. A file the
+    # limits have no room for is excluded as `over_budget`; the directory is not refused.
     for rel in _candidates(root):
-        reason, resolved, st = _classify_file(root, rel)
+        if len(files) >= MAX_FILES:                      # full: nothing more can fit, skip the stat
+            excluded.append({"path": rel, "reason": "over_budget"})
+            continue
+        reason, resolved, st = _classify_file(root, rel, lambda size: _fits(len(files), total, size))
         if reason:
             excluded.append({"path": rel, "reason": reason})
             continue
         files.append({"path": rel, "bytes": st.st_size, "mode": stat.S_IMODE(st.st_mode),
                       "sha256": _sha256(resolved)})
         total += st.st_size
-        if len(files) > MAX_FILES or total > MAX_TOTAL_BYTES:
-            raise PolicyError("PLAN_INVALID", "material is too large; narrow the working directory",
-                              details={"field": "cwd", "files": len(files), "bytes": total})
     manifest = {"root": str(root), "files": files}
     return {"manifest": manifest, "scope_hash": digest(manifest), "excluded": excluded,
             "groups": [{"id": "workspace", "kind": "directory", "files": len(files), "bytes": total}]}
+
+
+LEFT_OUT_ENTRIES_MAX = 40
+
+
+def left_out(scan_result):
+    """What the manifest limits had no room for (D67), by top-level entry and in path order, or
+    None when nothing was. `files` counts the files of an entry that were left out, `included`
+    those of it that are in the manifest: 0 means no task can see any of it. This is what the
+    delegation keeps; the full list of excluded paths lives only in the preflight answer."""
+    def top(path):
+        return path.split("/", 1)[0] + "/" if "/" in path else path
+    cut = {}
+    for e in scan_result["excluded"]:
+        if e["reason"] == "over_budget":
+            cut[top(e["path"])] = cut.get(top(e["path"]), 0) + 1
+    if not cut:
+        return None
+    kept = {}
+    for f in scan_result["manifest"]["files"]:
+        if top(f["path"]) in cut:
+            kept[top(f["path"])] = kept.get(top(f["path"]), 0) + 1
+    names = sorted(cut)
+    return {"reason": "over_budget", "files": sum(cut.values()), "entries_total": len(names),
+            "entries": [{"path": n, "files": cut[n], "included": kept.get(n, 0)}
+                        for n in names[:LEFT_OUT_ENTRIES_MAX]]}
 
 
 def materialize(manifest, dest):
@@ -332,10 +387,15 @@ def check_drift(manifest):
                 changed.append(rel)
         except OSError:
             deleted.append(rel)
+    # A file the approved manifest had no room for was excluded as `over_budget`; it is not
+    # an addition. Judged against the approved count and size, the answer matches the scan's.
+    count, total = len(manifest["files"]), sum(e["bytes"] for e in manifest["files"])
     for rel in _candidates(root):
         if rel in known:
             continue
-        reason, _, _ = _classify_file(root, rel)
+        if count >= MAX_FILES:
+            break
+        reason, _, _ = _classify_file(root, rel, lambda size: _fits(count, total, size))
         if reason is None:
             added.append(rel)
     return {"drifted": bool(changed or deleted or added), "changed": changed, "deleted": deleted, "added": added}

@@ -40,7 +40,7 @@ function createDelegateHistory({api, el, figure, toolName, chip, STATUS, TASK, S
     return chip(states[state] || state, style[state] || 'run');
   }
   const reasons = {result_invalid:'结果无效', launch_failed:'启动失败', prepare_failed:'准备失败', view_changed:'工作区已变化',
-    quota_exhausted:'额度已用完', auth_failed:'登录未通过', cli_option_rejected:'工具拒绝了命令行参数', error:'执行出错'};
+    quota_exhausted:'额度已用完', rate_limited:'被限流', connection_lost:'连接中断', overloaded:'服务过载', auth_failed:'登录或网络问题', cli_option_rejected:'工具拒绝了命令行参数', error:'执行出错'};
   // A task may own several calls; each card is one attempt, never the task's current status.
   const siblings = c => c.task_id ? trace.calls.filter(x => x.task_id === c.task_id) : [c];
   const retried = c => siblings(c).some(x => x.attempt > c.attempt);

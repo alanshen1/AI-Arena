@@ -54,8 +54,10 @@ DEFAULT_CFG = {
             "judge_args": ["--no-session-persistence"],  # when Claude is the scoring model, its calls are not kept as sessions
             "model_flag": "--model", "default_label": "Default (account default)",
             "effort_args": ["--effort", "{effort}"], "efforts": ["low", "medium", "high", "xhigh", "max"],
+            # The first four are aliases: the installed CLI decides which version they mean (Opus and Sonnet 5.6 from 2.1.354).
             "models": [{"id": "opus", "label": "Opus"}, {"id": "sonnet", "label": "Sonnet"},
-                       {"id": "haiku", "label": "Haiku"}, {"id": "fable", "label": "Fable"}]},
+                       {"id": "haiku", "label": "Haiku"}, {"id": "fable", "label": "Fable"},
+                       {"id": "claude-opus-5-6", "label": "Opus 5.6"}, {"id": "claude-sonnet-5-6", "label": "Sonnet 5.6"}]},
         "codex": {"cmd": ["codex", "exec", "--json", "--skip-git-repo-check", "{prompt}"],
                   "timeout": 1800,  # total seconds for Codex Q&A, including tool use
                   "parser": "codex_json", "color": "#10a37f", "auth_check": "codex",
@@ -765,8 +767,10 @@ USAGE_MIN_GAP = 10    # a forced refresh still reuses a reading younger than thi
 USAGE_CACHE = {"at": 0.0, "tools": {}}  # tool -> {"windows": [...], "checked_at": float} or {"error": str}
 USAGE_LOCK = threading.Lock()
 USAGE_KINDS = {"claude": "claude", "codex": "codex", "agy": "antigravity"}
-CLAUDE_USAGE_RE = re.compile(
-    r"^Current (session|week)(?: \(([^)]*)\))?:\s*(\d+(?:\.\d+)?)% used(?:\s*·\s*resets (.+?))?\s*$", re.M)
+# After "% used" the line may carry more segments ("· 52m of 5h", "· day 5 of 7") before "· resets ...".
+CLAUDE_USAGE_RE = re.compile(r"^Current (session|week)(?: \(([^)]*)\))?:\s*(\d+(?:\.\d+)?)% used(.*)$", re.M)
+CLAUDE_RESETS_RE = re.compile(r"·\s*resets (.+?)\s*$")
+AGY_SIGN_IN_RE = re.compile(r"(?i)\bplease sign in\b")
 
 
 def usage_kind(spec):
@@ -784,13 +788,14 @@ def _pct(x):
 def parse_claude_usage(text):
     """Windows from the text `claude -p /usage` prints ("Current session: 96% used · resets ...")."""
     out = []
-    for kind, scope, used, resets in CLAUDE_USAGE_RE.findall(text or ""):
+    for kind, scope, used, tail in CLAUDE_USAGE_RE.findall(text or ""):
+        resets = CLAUDE_RESETS_RE.search(tail)
         per_model = kind == "week" and scope and scope.lower() != "all models"
         w = {"key": "5h" if kind == "session" else "week", "left": _pct(100 - float(used)), "main": not per_model}
         if per_model:
             w["name"] = scope
         if resets:
-            w["resets"] = resets
+            w["resets"] = resets.group(1)
         out.append(w)
     return out
 
@@ -830,13 +835,55 @@ def parse_agy_usage(obj):
     return out
 
 
+class NotLoggedIn(Exception):
+    """The tool's CLI says it has no login, so there is no quota to read."""
+
+
+def claude_logged_out(path):
+    """True only when `claude auth status` itself answers loggedIn: false (it exits non-zero then, so the exit code
+    is not checked). No answer, a timeout or other text reads as False."""
+    try:
+        r = subprocess.run([path, "auth", "status"], capture_output=True, text=True, timeout=15, env=child_env(),
+                           stdin=subprocess.DEVNULL, cwd=tempfile.gettempdir())
+        status = json.loads(r.stdout)
+    except Exception:
+        return False
+    return isinstance(status, dict) and status.get("loggedIn") is False
+
+
 def _usage_claude(path):
     r = subprocess.run([path, "-p", "/usage", "--output-format", "json", "--no-session-persistence"], capture_output=True,
                        text=True, timeout=45, env=child_env(), stdin=subprocess.DEVNULL, cwd=tempfile.gettempdir())
-    return parse_claude_usage(str(json.loads(r.stdout).get("result") or ""))
+    windows = parse_claude_usage(str(json.loads(r.stdout).get("result") or ""))
+    if not windows and claude_logged_out(path):  # without a login /usage still exits 0, with a cost summary and no windows
+        raise NotLoggedIn("claude")
+    return windows
+
+
+def codex_logged_out(path):
+    """True only when `codex login status` itself says "Not logged in" (it exits non-zero then)."""
+    try:
+        r = subprocess.run([path, "login", "status"], capture_output=True, text=True, timeout=15, env=child_env(),
+                           stdin=subprocess.DEVNULL, cwd=tempfile.gettempdir())
+    except Exception:
+        return False
+    return "not logged in" in ANSI_RE.sub("", (r.stdout or "") + "\n" + (r.stderr or "")).lower()
 
 
 def _usage_codex(path):
+    """The account's limits; when they cannot be read, whether that is because the CLI has no login."""
+    try:
+        windows = _codex_limits(path)
+    except Exception:
+        if codex_logged_out(path):
+            raise NotLoggedIn("codex")
+        raise
+    if not windows and codex_logged_out(path):
+        raise NotLoggedIn("codex")
+    return windows
+
+
+def _codex_limits(path):
     """Ask a short-lived `codex app-server` over stdio; it answers from the account, without starting a model turn."""
     p = subprocess.Popen([path, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                          text=True, env=child_env(), cwd=tempfile.gettempdir())
@@ -871,50 +918,264 @@ def _usage_codex(path):
 def _usage_agy(path):
     r = subprocess.run([path, "usage", "--json"], capture_output=True, text=True, timeout=30, env=child_env(),
                        stdin=subprocess.DEVNULL, cwd=tempfile.gettempdir())
+    # Without a login it exits non-zero and says "Please sign in to view account usage." (agy 1.6.3)
+    if r.returncode != 0 and AGY_SIGN_IN_RE.search(ANSI_RE.sub("", (r.stderr or "") + "\n" + (r.stdout or ""))):
+        raise NotLoggedIn("antigravity")
     return parse_agy_usage(json.loads(r.stdout))
 
 
-USAGE_READERS = {"claude": _usage_claude, "codex": _usage_codex, "antigravity": _usage_agy}
+# ---- direct readings: ask the provider itself, as Orca does, instead of starting the CLI ----
+# The access token of the CLI's own login is read from where the CLI keeps it and sent, to the provider that issued
+# it and nowhere else, in one GET. It is held only for that request: never stored, logged or returned. Whenever the
+# direct reading gives no windows, for any reason, the CLI is asked as before.
+CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
+USAGE_USER_AGENT = "AI-Arena"  # says who is asking; no other client's name is borrowed
+USAGE_API_SECS = 10
+USAGE_TOKEN_MARGIN = 60  # seconds: a token this close to expiry is left to the CLI, which renews it
+
+
+def _usage_get_json(url, headers):
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):  # a redirect would carry the Authorization header elsewhere
+        def redirect_request(self, *_a, **_k):
+            return None
+
+    req = urllib.request.Request(url, headers=dict(headers, Accept="application/json"))
+    with urllib.request.build_opener(NoRedirect).open(req, timeout=USAGE_API_SECS) as r:
+        return json.loads(r.read(1 << 20).decode("utf-8", "replace"))
+
+
+def _usage_num(x, low, high):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and low <= x <= high
+
+
+def _usage_epoch(v):
+    if _usage_num(v, 1, 10 ** 13):
+        return int(v / 1000 if v > 10 ** 10 else v)
+    if isinstance(v, str) and v.strip():
+        try:
+            return int(datetime.fromisoformat(v.strip().replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            return None
+    return None
+
+
+def parse_claude_api_usage(data):
+    """Windows from the usage answer of Claude's OAuth API: five_hour, seven_day, and per-model weekly limits."""
+    if not isinstance(data, dict):
+        return []
+    out = []
+
+    def add(key, raw, field, name=None):
+        if not isinstance(raw, dict) or not _usage_num(raw.get(field), 0, 100):
+            return
+        w = {"key": key, "left": _pct(100 - raw[field]), "main": name is None}
+        if name is not None:
+            w["name"] = name
+        at = _usage_epoch(raw.get("resets_at"))
+        if at:
+            w["resets_at"] = at
+        out.append(w)
+
+    add("5h", data.get("five_hour"), "utilization")
+    add("week", data.get("seven_day"), "utilization")
+    for lim in data.get("limits") or []:
+        if isinstance(lim, dict) and lim.get("kind") == "weekly_scoped":
+            scope = lim.get("scope") if isinstance(lim.get("scope"), dict) else {}
+            model = scope.get("model") if isinstance(scope.get("model"), dict) else {}
+            name = str(model.get("display_name") or "").strip()
+            if name:
+                add("week", lim, "percent", name)
+    if not any("name" in w for w in out):  # older answers name the per-model weeks as fields
+        for field, name in (("seven_day_opus", "Opus"), ("seven_day_sonnet", "Sonnet")):
+            add("week", data.get(field), "utilization", name)
+    return out
+
+
+def parse_codex_api_usage(data):
+    """Windows from the usage answer of the ChatGPT backend."""
+    lim = data.get("rate_limit") if isinstance(data, dict) else None
+    out = []
+    for field in ("primary_window", "secondary_window"):
+        w = lim.get(field) if isinstance(lim, dict) else None
+        if not isinstance(w, dict) or not _usage_num(w.get("used_percent"), 0, 100):
+            continue
+        secs = w.get("limit_window_seconds")
+        if not _usage_num(secs, 1, 10 ** 8):
+            continue
+        item = {"key": "5h" if secs <= 6 * 3600 else "week", "left": _pct(100 - w["used_percent"]), "main": True}
+        if _usage_num(w.get("reset_at"), 1, 10 ** 12):
+            item["resets_at"] = int(w["reset_at"])
+        out.append(item)
+    return out
+
+
+def claude_usage_token():
+    """The access token of the Claude CLI's login when present and not about to expire, else None."""
+    if os.environ.get("CLAUDE_CONFIG_DIR"):  # the CLI then keeps its login elsewhere; leave it to the CLI
+        return None
+    texts = []
+    if sys.platform == "darwin":
+        try:
+            r = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
+                               capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
+            if r.returncode == 0:
+                texts.append(r.stdout)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        texts.append((Path.home() / ".claude" / ".credentials.json").read_text(encoding="utf-8"))
+    except OSError:
+        pass
+    for text in texts:
+        try:
+            login = json.loads(text).get("claudeAiOauth")
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(login, dict) and isinstance(login.get("accessToken"), str) and login["accessToken"]:
+            exp = login.get("expiresAt")
+            if _usage_num(exp, 1, 10 ** 14) and exp / 1000 > time.time() + USAGE_TOKEN_MARGIN:
+                return login["accessToken"]
+    return None
+
+
+def codex_usage_token():
+    """(access token, account id) of a ChatGPT login in the Codex home, or None (API-key login, expired, unreadable)."""
+    import base64
+    try:
+        auth = json.loads((Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json").read_text(encoding="utf-8"))
+        tokens = auth.get("tokens")
+        token = tokens.get("access_token")
+        if auth.get("OPENAI_API_KEY") or not isinstance(token, str) or not token:
+            return None
+        body = token.split(".")[1]
+        exp = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))).get("exp")
+    except Exception:
+        return None
+    if not _usage_num(exp, 1, 10 ** 12) or exp <= time.time() + USAGE_TOKEN_MARGIN:
+        return None
+    account = tokens.get("account_id")
+    return token, account if isinstance(account, str) and account else None
+
+
+def _claude_api_windows():
+    token = claude_usage_token()
+    if not token:
+        return []
+    return parse_claude_api_usage(_usage_get_json(CLAUDE_USAGE_URL, {
+        "Authorization": "Bearer " + token, "anthropic-beta": "oauth-2025-04-20", "User-Agent": USAGE_USER_AGENT}))
+
+
+def _codex_api_windows():
+    login = codex_usage_token()
+    if not login:
+        return []
+    headers = {"Authorization": "Bearer " + login[0], "User-Agent": USAGE_USER_AGENT, "OpenAI-Beta": "codex-1",
+               "originator": "ai-arena"}
+    if login[1]:
+        headers["ChatGPT-Account-Id"] = login[1]
+    return parse_codex_api_usage(_usage_get_json(CODEX_USAGE_URL, headers))
+
+
+def direct_first(direct, cli):
+    """Try the direct reading; when it gives no windows for whatever reason, ask the CLI as before. The direct path
+    can only make a reading faster: what a failure means is still decided by the CLI path."""
+    def read(path):
+        try:
+            windows = direct()
+        except Exception:
+            windows = []
+        return windows or cli(path)
+    return read
+
+
+USAGE_READERS = {"claude": direct_first(lambda: _claude_api_windows(), lambda p: _usage_claude(p)),
+                 "codex": direct_first(lambda: _codex_api_windows(), lambda p: _usage_codex(p)),
+                 "antigravity": _usage_agy}
+
+
+USAGE_CHANGED = threading.Condition(USAGE_LOCK)
+USAGE_ROUND = {"id": 0, "pending": set(), "started": 0.0}  # the refresh in flight: tools that have not answered yet
+USAGE_FIRST_WAIT = 1.5  # seconds one request waits, at most, for the next reading of a refresh
+USAGE_ARRIVAL_GRACE = 0.15  # once a reading has arrived, how long to wait for others arriving with it
+
+
+def _usage_settle(name, cur, round_id):
+    """Publish one tool's reading. Call with USAGE_LOCK held."""
+    if round_id != USAGE_ROUND["id"] or name not in USAGE_ROUND["pending"]:
+        return  # an answer from a round already given up on
+    old = USAGE_CACHE["tools"].get(name) or {}
+    if "error" in cur and cur["error"] != "not_logged_in" and old.get("windows"):
+        cur = {**old, "error": cur["error"], "stale": True}
+    USAGE_CACHE["tools"][name] = cur
+    USAGE_ROUND["pending"].discard(name)
+    USAGE_ROUND["arrivals"] = USAGE_ROUND.get("arrivals", 0) + 1
+    if not USAGE_ROUND["pending"]:
+        USAGE_CACHE["at"] = time.time()
+    USAGE_CHANGED.notify_all()
+
+
+def _usage_probe(name, kind, exe, round_id):
+    path = which(exe)
+    if not path:
+        cur = {"error": "not_installed"}
+    else:
+        try:
+            windows = USAGE_READERS[kind](path)
+            cur = {"windows": windows, "checked_at": time.time()} if windows else {"error": "unreadable"}
+        except NotLoggedIn:  # a definite answer: shown as such, and never papered over by an older reading
+            cur = {"error": "not_logged_in"}
+        except Exception as exc:  # a missing login, a timeout or a changed output format must not break the page
+            cur = {"error": type(exc).__name__}
+    with USAGE_CHANGED:
+        _usage_settle(name, cur, round_id)
+
+
+def read_usage_state(force=False, wait=None):
+    """{"tools": ..., "pending": [...]}: the readings so far and the tools still being read.
+
+    A refresh reads every tool at once and publishes each reading as it arrives; one call waits USAGE_FIRST_WAIT
+    and then answers with what it has. A later call joins the refresh in flight, it never starts another.
+    """
+    cfg = load_cfg()
+    kinds = {n: usage_kind(cfg["tools"][n]) for n in enabled_tools(cfg)}
+    kinds = {n: k for n, k in kinds.items() if k}
+    with USAGE_CHANGED:
+        pending = USAGE_ROUND["pending"]
+        if pending and time.monotonic() - USAGE_ROUND["started"] > 50:
+            for n in sorted(pending):  # a reader that never came back
+                _usage_settle(n, {"error": "timeout"}, USAGE_ROUND["id"])
+        if not USAGE_ROUND["pending"]:
+            age = time.time() - USAGE_CACHE["at"]
+            if set(USAGE_CACHE["tools"]) == set(kinds) and age < (USAGE_MIN_GAP if force else USAGE_TTL):
+                return {"tools": copy.deepcopy(USAGE_CACHE["tools"]), "pending": []}
+            USAGE_ROUND.update(id=USAGE_ROUND["id"] + 1, pending=set(kinds), started=time.monotonic())
+            USAGE_CACHE["tools"] = {n: v for n, v in USAGE_CACHE["tools"].items() if n in kinds}
+            if not kinds:
+                USAGE_CACHE["at"] = time.time()
+            for n, k in kinds.items():
+                threading.Thread(target=_usage_probe, args=(n, k, cfg["tools"][n]["cmd"][0], USAGE_ROUND["id"]),
+                                 daemon=True).start()
+        if wait is not None:  # the caller wants the whole round, up to `wait` seconds
+            USAGE_CHANGED.wait_for(lambda: not USAGE_ROUND["pending"], timeout=wait)
+        else:  # answer as soon as a reading comes in, at most USAGE_FIRST_WAIT later
+            seen = USAGE_ROUND.get("arrivals", 0)
+            USAGE_CHANGED.wait_for(lambda: not USAGE_ROUND["pending"] or USAGE_ROUND.get("arrivals", 0) != seen,
+                                   timeout=USAGE_FIRST_WAIT)
+            if USAGE_ROUND["pending"]:
+                USAGE_CHANGED.wait_for(lambda: not USAGE_ROUND["pending"], timeout=USAGE_ARRIVAL_GRACE)
+        return {"tools": copy.deepcopy(USAGE_CACHE["tools"]), "pending": sorted(USAGE_ROUND["pending"])}
 
 
 def read_usage(force=False):
     """Remaining quota per enabled tool that has a reader: {tool: {"windows": [...], "checked_at"} | {"error"}}.
 
-    A tool whose reading fails keeps its last good windows, marked stale. Readers start no model turn, so this costs no quota.
+    Waits for every tool. A tool whose reading fails keeps its last good windows, marked stale. Readers start no
+    model turn, so this costs no quota.
     """
-    cfg = load_cfg()
-    kinds = {n: usage_kind(cfg["tools"][n]) for n in enabled_tools(cfg)}
-    kinds = {n: k for n, k in kinds.items() if k}
-    with USAGE_LOCK:  # one refresh at a time; callers that waited reuse its result
-        age = time.time() - USAGE_CACHE["at"]
-        if set(USAGE_CACHE["tools"]) == set(kinds) and age < (USAGE_MIN_GAP if force else USAGE_TTL):
-            return copy.deepcopy(USAGE_CACHE["tools"])
-        fresh = {}
-
-        def probe(name, kind):
-            path = which(cfg["tools"][name]["cmd"][0])
-            if not path:
-                fresh[name] = {"error": "not_installed"}
-                return
-            try:
-                windows = USAGE_READERS[kind](path)
-                fresh[name] = {"windows": windows, "checked_at": time.time()} if windows else {"error": "unreadable"}
-            except Exception as exc:  # a missing login, a timeout or a changed output format must not break the page
-                fresh[name] = {"error": type(exc).__name__}
-
-        ths = [threading.Thread(target=probe, args=(n, k), daemon=True) for n, k in kinds.items()]
-        for th in ths:
-            th.start()
-        for th in ths:
-            th.join(50)
-        for n in kinds:
-            cur = fresh.get(n) or {"error": "timeout"}
-            old = USAGE_CACHE["tools"].get(n) or {}
-            if "error" in cur and old.get("windows"):
-                cur = {**old, "error": cur["error"], "stale": True}
-            fresh[n] = cur
-        USAGE_CACHE.update(at=time.time(), tools={n: fresh[n] for n in kinds})
-        return copy.deepcopy(USAGE_CACHE["tools"])
+    return read_usage_state(force, wait=55)["tools"]
 
 
 def doctor(lang="en"):
@@ -3187,7 +3448,7 @@ class H(BaseHTTPRequestHandler):
         elif p == "/api/health":
             self._json({"tools": check_all_health(self.lang, force=qs.get("refresh") == "1")})
         elif p == "/api/usage":
-            self._json({"tools": read_usage(force=qs.get("refresh") == "1")})
+            self._json(read_usage_state(force=qs.get("refresh") == "1"))
         elif p == "/api/prompts":
             self._json(list_prompts(self.lang))
         elif p == "/api/jobs":
@@ -3537,6 +3798,8 @@ nav button.on{background:var(--solid);color:var(--ink);font-weight:600;box-shado
 .cap.mid b,.capw.mid b{color:var(--gold)}
 .cap.low b,.capw.low b{color:var(--bad)}
 .cap.stale{opacity:.6}
+.cap.out b{color:var(--bad)}
+.capo{line-height:1.6}
 .cappop{display:none;position:absolute;top:calc(100% + 6px);right:0;z-index:40;width:430px;max-width:92vw;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--solid);box-shadow:0 12px 32px -12px rgba(20,40,90,.35);font-size:12.5px;color:var(--muted);cursor:default}
 #caps:hover .cappop,#caps:focus-within .cappop{display:block}
 .caph{font-weight:600;color:var(--ink);margin-bottom:8px}
@@ -4644,6 +4907,7 @@ function laneHealthBadge(t){
 let USAGE={},usageBusy=false;
 const capLeft=u=>{const m=(u.windows||[]).filter(w=>w.main);return m.length?Math.min(...m.map(w=>w.left)):null};
 const capTone=n=>n<=10?' low':n<=25?' mid':'';
+const capOut=u=>u.error==='not_logged_in',CAP_LOGIN={claude:'claude auth login',codex:'codex login',antigravity:'agy login'};  // no login: say so instead of dropping the tool
 const capWin=(w,bare)=>T(w.key==='5h'?'cap.5h':'cap.week')+(w.name&&!bare?' · '+w.name:'');
 function capReset(w){
   if(w.resets_at){const d=new Date(w.resets_at*1000),same=d.toDateString()===new Date().toDateString();
@@ -4651,11 +4915,13 @@ function capReset(w){
   return w.resets?w.resets.replace(/\s*\([^)]*\)\s*$/,''):'';
 }
 function renderUsage(){
-  const el=$('#caps'),ts=Object.keys(USAGE).filter(t=>CFG.tools?.[t]&&capLeft(USAGE[t])!=null);
+  const el=$('#caps'),ts=Object.keys(USAGE).filter(t=>CFG.tools?.[t]&&(capOut(USAGE[t])||capLeft(USAGE[t])!=null));
   el.hidden=!ts.length;if(!ts.length)return;
   el.innerHTML=`<button type="button" class="capbtn" aria-label="${esc(T('cap.title'))}">`+ts.map(t=>{const n=capLeft(USAGE[t]);
+    if(capOut(USAGE[t]))return `<span class="cap out" style="--c:${esc(color(t))}">${glyph(markShape(t),15)}<b>${esc(T('cap.out'))}</b></span>`;
     return `<span class="cap${capTone(n)}${USAGE[t].stale?' stale':''}" style="--c:${esc(color(t))}">${glyph(markShape(t),15)}<b>${n}%</b></span>`}).join('')+
-  `</button><div class="cappop" role="tooltip"><div class="caph">${esc(T('cap.title'))}</div>`+ts.map(t=>
+  `</button><div class="cappop" role="tooltip"><div class="caph">${esc(T('cap.title'))}</div>`+ts.map(t=>capOut(USAGE[t])?
+    `<div class="capt" style="--c:${esc(color(t))}"><div class="capn">${glyph(markShape(t),14)}<b>${esc(tname(t))}</b><i>${esc(T('cap.out'))}</i></div><div class="capo">${esc(T(CAP_LOGIN[t]?'cap.outHint':'cap.outHint0',tname(t),CAP_LOGIN[t]))}</div></div>`:
     `<div class="capt" style="--c:${esc(color(t))}"><div class="capn">${glyph(markShape(t),14)}<b>${esc(tname(t))}</b>${USAGE[t].stale?`<i>${esc(T('cap.stale'))}</i>`:''}</div>`+
     USAGE[t].windows.map((w,i,a)=>{const r=capReset(w),grp=a.every(x=>x.name);  // every window named: names become sub-headings
       return (grp&&w.name!==a[i-1]?.name?`<div class="capg">${esc(w.name)}</div>`:'')+`<div class="capw${capTone(w.left)}"><span>${esc(capWin(w,grp))}</span><span class="capbar"><i style="width:${+w.left}%"></i></span><b>${+w.left}%</b><em>${r?esc(T('cap.resets',r)):''}</em></div>`}).join('')+'</div>').join('')+
@@ -4663,8 +4929,11 @@ function renderUsage(){
 }
 async function refreshUsage(force){
   if(usageBusy)return;usageBusy=true;$('#caps').classList.add('busy');
-  try{const d=await api('/api/usage'+(force?'?refresh=1':''));USAGE=d.tools||{};renderUsage()}catch(e){}
-  finally{usageBusy=false;$('#caps').classList.remove('busy')}
+  let more=false;
+  try{const d=await api('/api/usage'+(force?'?refresh=1':''));USAGE=d.tools||{};renderUsage();more=!!(d.pending&&d.pending.length)}catch(e){}
+  usageBusy=false;
+  if(more)setTimeout(()=>refreshUsage(false),600);  // slower tools are still being read: ask again for them
+  else $('#caps').classList.remove('busy');
 }
 $('#caps').addEventListener('click',e=>{if(e.target.closest('.capbtn'))refreshUsage(true)});
 setInterval(()=>{if(!document.hidden)refreshUsage(false)},180000);
